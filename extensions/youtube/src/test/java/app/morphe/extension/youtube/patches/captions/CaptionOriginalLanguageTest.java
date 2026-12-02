@@ -42,6 +42,10 @@ public class CaptionOriginalLanguageTest {
             assertEquals("en", CaptionOriginalLanguage.forSecondaryCaption(EXAMPLE_VIDEO));
             assertFalse(CaptionOriginalLanguage.Catalog.record(EXAMPLE_VIDEO, noTrackIds));
             assertEquals("en", CaptionOriginalLanguage.forSecondaryCaption(EXAMPLE_VIDEO));
+            assertEquals("en", CaptionTracks.originalSecondaryOutput("en", "en", "tr", false, false));
+            assertEquals("en", CaptionTracks.originalSecondaryOutput("en", "de", "tr", true, false));
+            assertNull(CaptionTracks.originalSecondaryOutput("en", "de", "tr", false, false));
+            assertNull(CaptionTracks.originalSecondaryOutput("en", "en", "en", false, false));
             CaptionOriginalLanguage.Catalog.record(EXAMPLE_VIDEO, dubbed);
             assertFalse(CaptionOriginalLanguage.Catalog.recordAssociatedAsr(EXAMPLE_VIDEO, "en"));
             assertNull(CaptionOriginalLanguage.forSecondaryCaption(EXAMPLE_VIDEO));
