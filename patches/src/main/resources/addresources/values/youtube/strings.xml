@@ -724,6 +724,10 @@ To access Settings, enable the Settings button via General → Toolbar → Show 
 
     <!-- layout.captions.copyTranscriptPatch -->
     <string name="morphe_captions_in_pip_title">Captions in picture-in-picture</string>
+    <string name="morphe_captions_about_export_title">Transcript export</string>
+    <string name="morphe_captions_about_export_summary">"Enable Copy transcript under Advanced, then open the video’s transcript panel. Copy puts text on the clipboard; Export saves TXT, SRT or WebVTT using the Android document picker.
+
+A transcript must be available. SRT and WebVTT use its available timestamps; exported files do not reproduce all visual publisher effects."</string>
     <string name="morphe_copy_transcript_title">Copy transcript</string>
     <string name="morphe_copy_transcript_summary">Adds a button to the transcript panel that copies the transcript in the language of the captions</string>
     <string name="morphe_copy_transcript_copied">Transcript copied to clipboard</string>
@@ -2411,6 +2415,9 @@ Tap here to open OpenRouter.ai"</string>
     <string name="morphe_caption_translation_menu_additional">Show more languages</string>
     <string name="morphe_caption_favorites_add">Add favorite</string>
     <string name="morphe_get_caption_cookies_loading">Fetching caption cookies…</string>
+    <string name="morphe_export_transcript_title">Save transcript</string>
+    <string name="morphe_export_transcript_saved">Transcript saved</string>
+    <string name="morphe_export_transcript_error">Could not save transcript</string>
     <string name="morphe_caption_appearance_editor_title">Customize captions</string>
     <string name="morphe_caption_width_title">Width</string>
     <string name="morphe_caption_size_slider_title">Size</string>
