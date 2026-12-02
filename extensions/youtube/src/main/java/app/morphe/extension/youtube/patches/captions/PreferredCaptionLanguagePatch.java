@@ -410,6 +410,7 @@ public class PreferredCaptionLanguagePatch {
                     && !Boolean.TRUE.equals(replayingSelection.get());
             if (manualTrack && track != null && !AUTO_TRANSLATE_OPTION.equals(track.patch_getLanguageCode())) {
                 boolean disabled = isExplicitlyDisabled(track);
+                if (disabled) NekoCapPlayback.onNativeOff();
                 AutoCaptionsPatch.rememberManualChoice(!disabled, "track-menu");
             }
             final boolean interactionAllowed = SystemClock.uptimeMillis() >= userInteractionAllowedAt.get();

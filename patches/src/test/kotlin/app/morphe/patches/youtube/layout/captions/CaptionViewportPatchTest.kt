@@ -59,6 +59,24 @@ class CaptionViewportPatchTest {
                         )
                     }, "Translated text replacement must work on Android 13")
                 }
+                val menuInstalled = Fingerprint(
+                    definingClass = "${extension}CaptionMenu;", name = "menuPresentationPatched",
+                ).method.implementation!!.instructions.first() as WideLiteralInstruction
+                val hasMenu = menuInstalled.wideLiteral != 0L
+                for (name in listOf("bindWatchEntry", "openCommunityWithoutNativeTracks")) {
+                    val calls = Fingerprint(filters = listOf(methodCall(
+                        name = name, definingClass = "${extension}CaptionMenu;",
+                    ))).matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
+                    assertEquals(if (hasMenu) 1 else 0, calls.size,
+                        "Watch hooks must be installed as one capability: $name")
+                }
+                println("Watch menu capability on ${packageMetadata.versionName}: $hasMenu")
+                if (packageMetadata.versionName == "21.30.216") {
+                    assertTrue(hasMenu, "Preserve the accepted Watch menu")
+                    val gate = Fingerprint(name = "patch_captionOverlayGate", returnType = "Z")
+                        .matchAllOrNull().orEmpty()
+                    assertEquals(1, gate.size, "Miniplayer must retain the native overlay gate")
+                }
                 val legacy = "${extension}LegacyCaptionPen;"
                 val restores = Fingerprint(filters = listOf(methodCall(name = "restore", definingClass = legacy)))
                     .matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }

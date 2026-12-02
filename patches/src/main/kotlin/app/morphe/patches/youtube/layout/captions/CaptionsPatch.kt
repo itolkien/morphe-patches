@@ -8,13 +8,16 @@ package app.morphe.patches.youtube.layout.captions
 import app.morphe.patches.shared.misc.settings.preference.screenInfoPreferenceCategory
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.patch.resourceXml
+import app.morphe.patcher.patch.resourceFile
 import app.morphe.patches.shared.misc.textcomponent.lithoSpannableStringPatch
 import app.morphe.patches.shared.misc.settings.preference.BasePreference
 import app.morphe.patches.shared.misc.settings.preference.NonInteractivePreference
 import app.morphe.patches.shared.misc.settings.preference.PreferenceCategory
 import app.morphe.patches.shared.misc.settings.preference.PreferenceScreenPreference
+import app.morphe.patches.shared.misc.settings.preference.SwitchPreference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.settings.PreferenceScreen
+import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
 import app.morphe.patches.youtube.shared.Constants.COMPATIBILITY_YOUTUBE
 
 /**
@@ -52,9 +55,35 @@ val captionsPatch = patch(
     compatibleWith(COMPATIBILITY_YOUTUBE)
 
     execute {
-        hookCaptionAppearanceMenu()
+        if (is_21_15_or_greater) {
+            hookCommunityCaptionMenu()
+            resourceXml("res/values/styles.xml").use { styles ->
+                styles.root.appendChild("style") {
+                    setAttribute("name", "Morphe.NekoCap.Panel")
+                    setAttribute("parent", "@android:style/Theme.Material.NoActionBar")
+                    mapOf(
+                        "android:windowIsTranslucent" to "true",
+                        "android:windowBackground" to "@android:color/transparent",
+                        "android:windowAnimationStyle" to "@null",
+                        "android:backgroundDimEnabled" to "false",
+                    ).forEach { (attribute, value) ->
+                        appendChild("item") {
+                            setAttribute("name", attribute)
+                            text = value
+                        }
+                    }
+                }
+            }
+        }
         resourceXml("AndroidManifest.xml").use { manifest ->
             val application = manifest.elements("application").first()
+            if (is_21_15_or_greater) {
+                application.appendChild("activity") {
+                    setAttribute("android:name", "app.morphe.extension.youtube.patches.captions.NekoCapActivity")
+                    setAttribute("android:theme", "@style/Morphe.NekoCap.Panel")
+                    setAttribute("android:exported", "false")
+                }
+            }
             application.appendChild("activity") {
                 setAttribute("android:name",
                     "app.morphe.extension.youtube.settings.preference.captions.CaptionAppearanceActivity")
@@ -83,7 +112,9 @@ val captionsPatch = patch(
                 custom("morphe_caption_reset_cc", "CaptionVisibilityResetPreference", summary = true)
         val languages = setOf(custom("morphe_caption_language_order", "CaptionLanguageOrderPreference")) +
                 take("morphe_secondary_caption_language") +
-                custom("morphe_caption_translation_menu", "CaptionLanguageOrderPreference", summary = true)
+                custom("morphe_caption_translation_menu", "CaptionLanguageOrderPreference", summary = true) +
+                if (is_21_15_or_greater) setOf(SwitchPreference("morphe_community_captions", summary = true))
+                else emptySet()
         val presentation = take(
             "morphe_caption_appearance_editor",
             "morphe_stable_caption_blocks",
@@ -105,6 +136,12 @@ val captionsPatch = patch(
         val infoSections = linkedSetOf(
             "visibility", "languages", "bilingual", "stable", "appearance", "publisher",
         )
+        if (languages.any { it.key == "morphe_community_captions" }) {
+            infoSections += "community"
+            if (resourceFile("assets/morphe/nekocap-ass/licenses/libass.txt", copy = false).isFile) {
+                infoSections += "community_ass"
+            }
+        }
         if (hasTranscriptExport) infoSections += "export"
         infoSections += listOf("playback", "limitations", "credit")
 

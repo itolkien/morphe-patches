@@ -161,6 +161,7 @@ public final class CaptionViewportPatch {
                 transformedVideo = null;
             }
             refreshVideoBounds(latestWidthViewport.get());
+            NekoCapPlayback.onPlayerLayout(player);
         } catch (Exception ex) {
             Logger.printException(() -> "onPlayerViewLayout failure", ex);
         }
@@ -172,6 +173,11 @@ public final class CaptionViewportPatch {
         if (!matrixChanged && Objects.equals(transformedVideo, content)) return;
         transformedVideo = content;
         refreshVideoBounds(latestWidthViewport.get());
+        NekoCapPlayback.onPlayerLayout(player);
+    }
+
+    static Bounds communityVideoBounds(ViewGroup host) {
+        return resolveBounds(host, host, policy.aspect());
     }
 
     static void onViewportLayout(ViewGroup viewport) {
