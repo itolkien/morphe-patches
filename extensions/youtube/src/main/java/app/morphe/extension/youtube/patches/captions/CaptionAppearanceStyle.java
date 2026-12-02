@@ -144,6 +144,10 @@ public final class CaptionAppearanceStyle {
         return current(CaptionViewportPatch.useBilingualAppearance());
     }
 
+    static CaptionAppearanceStyle communitySingle() {
+        return current(false);
+    }
+
     static CaptionAppearanceStyle bilingualPrimary() {
         return current(true);
     }

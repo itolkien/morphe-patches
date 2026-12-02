@@ -48,6 +48,7 @@ import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.patches.components.ContextInterface;
 import app.morphe.extension.shared.theme.ThemeUtils;
 import app.morphe.extension.shared.ui.Dim;
+import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.settings.preference.captions.CaptionAppearanceActivity;
 
 /**
@@ -62,9 +63,27 @@ public final class CaptionMenu {
     private static volatile boolean pendingSheet;
     private static volatile WeakReference<TextView> statusView = new WeakReference<>(null);
 
+    private static final Set<TextView> communityRows = Collections.newSetFromMap(new WeakHashMap<>());
+
     private static final Set<ListView> directAppearanceRows = Collections.newSetFromMap(new WeakHashMap<>());
     private static final Set<ViewGroup> styledLists = Collections.newSetFromMap(new WeakHashMap<>());
     private static final WeakHashMap<ViewGroup, Drawable> appearanceArrows = new WeakHashMap<>();
+    private static final WeakHashMap<ImageView, Float> hiddenOffMarks = new WeakHashMap<>();
+
+    public interface WatchEntry {
+        void patch_refreshCommunityCaptionEntry();
+    }
+
+    private static WeakReference<WatchEntry> watchEntry = new WeakReference<>(null);
+
+    public static void bindWatchEntry(WatchEntry entry) {
+        watchEntry = new WeakReference<>(entry);
+        entry.patch_refreshCommunityCaptionEntry();
+    }
+
+    public static boolean nativeCaptionEntryDisabled(boolean nativeAvailable) {
+        return !nativeAvailable && !canOpenCommunity();
+    }
 
     /** Routes the native captions menu action through the existing Morphe settings editor. */
     public static void redirectAppearanceIntent(Context context, @Nullable Intent intent) {
@@ -88,8 +107,49 @@ public final class CaptionMenu {
 
     private CaptionMenu() {}
 
+    /** Called by the native Watch captions menu action before it requests the track list. */
+    public static boolean openCommunityWithoutNativeTracks(boolean nativeAvailable, Context context) {
+        if (nativeAvailable || !canOpenCommunity()) return false;
+        if (!NekoCapActivity.openCommunity(context)) return false;
+        Dialog dialog = activeDialog.get();
+        if (dialog != null && dialog.isShowing()) dialog.dismiss();
+        return true;
+    }
+
+    static boolean canOpenCommunity() {
+        var session = NekoCapPlayback.session();
+        return session != null && (NekoCapPlayback.isActive(session)
+                || !NekoCap.tracks(session.video()).isEmpty());
+    }
+
+    @Nullable
+    public static String communityMenuSummary(@Nullable String nativeSummary) {
+        var track = NekoCapPlayback.currentTrack(NekoCapPlayback.session());
+        return track == null ? nativeSummary : StringRef.str("morphe_community_captions_active",
+                NekoCapActivity.trackLanguage(track));
+    }
+
+    static void refreshCommunityRow() {
+        Utils.runOnMainThread(() -> {
+            WatchEntry entry = watchEntry.get();
+            if (entry != null) entry.patch_refreshCommunityCaptionEntry();
+            boolean found = canOpenCommunity();
+            var track = NekoCapPlayback.currentTrack(NekoCapPlayback.session());
+            String title = communityMenuSummary(StringRef.str("morphe_community_captions_provider"));
+            for (TextView row : communityRows) {
+                row.setText(title);
+                updateCommunitySelection(row, track != null);
+                row.setVisibility(found ? View.VISIBLE : View.GONE);
+            }
+            if (track == null) {
+                hiddenOffMarks.forEach((view, alpha) -> view.setAlpha(alpha));
+                hiddenOffMarks.clear();
+            }
+        });
+    }
+
     private static boolean hasControls() {
-        return CaptionTracks.hasSecondaryLanguage() || menuPresentationPatched();
+        return CaptionTracks.hasSecondaryLanguage() || NekoCapPlayback.isSupported();
     }
 
     /**
@@ -151,10 +211,26 @@ public final class CaptionMenu {
             pendingSheet = false;
             if (list instanceof ListView) return;
 
+            if (canOpenCommunity() && nativeButtonReportsUnavailable()
+                    && openCommunityWithoutNativeTracks(false, list.getContext())) return;
+
             addControlsAboveList(list, dialog::dismiss);
         } catch (Exception ex) {
             Logger.printException(() -> "decorate failure", ex);
         }
+    }
+
+    private static boolean nativeButtonReportsUnavailable() {
+        View player = NekoCapPlayback.currentPlayer();
+        if (player == null) return false;
+
+        int buttonId = ResourceUtils.getIdentifier(ResourceType.ID, "player_subtitle_button");
+        int labelId = ResourceUtils.getIdentifier(ResourceType.STRING, "accessibility_captions_unavailable");
+        if (buttonId == 0 || labelId == 0) return false;
+
+        View button = player.getRootView().findViewById(buttonId);
+        return button != null && android.text.TextUtils.equals(button.getContentDescription(),
+                button.getResources().getText(labelId));
     }
 
     private static void addControlsAboveList(ViewGroup list, Runnable dismiss) {
@@ -199,7 +275,23 @@ public final class CaptionMenu {
 
     /** Keep the native hit targets and track state. Only adjust their presentation. */
     private static void styleNativeSelection(ViewGroup list) {
-        if (!list.isShown() || list instanceof ListView) return;
+        if (!list.isShown()) return;
+        boolean communitySelected = NekoCapPlayback.currentTrack(NekoCapPlayback.session()) != null;
+        if (list instanceof ListView direct) {
+            if (!communitySelected || direct.getFirstVisiblePosition() != 0 || direct.getChildCount() == 0) return;
+            View off = direct.getChildAt(0);
+            int labelId = ResourceUtils.getIdentifier(ResourceType.ID, "list_item_text");
+            int iconId = ResourceUtils.getIdentifier(ResourceType.ID, "list_item_icon_primary");
+            int offLabel = ResourceUtils.getIdentifier(ResourceType.STRING, "turn_off_subtitles");
+            if (labelId != 0 && iconId != 0 && offLabel != 0
+                    && off.findViewById(labelId) instanceof TextView label
+                    && android.text.TextUtils.equals(label.getText(), label.getResources().getText(offLabel))
+                    && off.findViewById(iconId) instanceof ImageView mark) {
+                hideOffMark(mark);
+            }
+            return;
+        }
+
         // In the native Litho sheet a single mounted group contains Off, tracks and the
         // appearance action. Require its two-icon ending before changing any native glyph.
         if (list.getChildCount() != 1 || !(list.getChildAt(0) instanceof ViewGroup entries)) return;
@@ -223,6 +315,12 @@ public final class CaptionMenu {
         }
         if (iconCount != 2 || chevronSlot == null) return;
         showAppearanceChevron(last, chevronSlot);
+        if (communitySelected) {
+            // Off's checkmark is the only image in the first native option when it is selected.
+            for (int i = 0; i < first.getChildCount(); i++) {
+                if (first.getChildAt(i) instanceof ImageView mark) hideOffMark(mark);
+            }
+        }
     }
 
     private static void showAppearanceChevron(ViewGroup row, ImageView slot) {
@@ -240,6 +338,10 @@ public final class CaptionMenu {
         int left = slot.getLeft() + (slot.getWidth() - size) / 2;
         int top = slot.getTop() + (slot.getHeight() - size) / 2;
         chevron.setBounds(left, top, left + size, top + size);
+    }
+
+    private static void hideOffMark(ImageView mark) {
+        if (hiddenOffMarks.putIfAbsent(mark, mark.getAlpha()) == null) mark.setAlpha(0);
     }
 
     private static void expandCaptionSheet(ScrollView scroll) {
@@ -293,7 +395,33 @@ public final class CaptionMenu {
         LinearLayout controls = new LinearLayout(context);
         controls.setOrientation(LinearLayout.VERTICAL);
         if (CaptionTracks.hasSecondaryLanguage()) addBilingualControls(controls);
+        if (NekoCapPlayback.isSupported()) {
+            NekoCap.observe(VideoInformation.getVideoId());
+            TextView community = new TextView(context);
+            styleMenuLabel(community);
+            community.setText(StringRef.str("morphe_community_captions_provider"));
+            community.setGravity(Gravity.CENTER_VERTICAL);
+            community.setMinHeight(Dim.dp48);
+            community.setPaddingRelative(Dim.dp16, 0, Dim.dp20, 0);
+            community.setCompoundDrawablePadding(Dim.dp12);
+            community.setBackgroundResource(ThemeUtils.getThemeResourceId(context, android.R.attr.selectableItemBackground));
+            community.setOnClickListener(view -> {
+                if (NekoCapActivity.openCommunity(context)) closeMenu.run();
+            });
+            community.setVisibility(View.GONE);
+            communityRows.add(community);
+            controls.addView(community);
+            refreshCommunityRow();
+        }
         return controls;
+    }
+
+    private static void updateCommunitySelection(TextView row, boolean selected) {
+        if (row.getCompoundDrawablesRelative()[0] != null && row.isSelected() == selected) return;
+        row.setSelected(selected);
+        row.setCompoundDrawablesRelative(
+                menuIcon(row.getContext(), "yt_outline_people_black_24", 24), null,
+                selected ? menuIcon(row.getContext(), "quantum_ic_done_white_24", 20) : null, null);
     }
 
     private static View createAppearanceRow(ListView list) {
