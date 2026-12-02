@@ -310,7 +310,8 @@ public final class CaptionAppearanceStyle {
         // A paragraph background or opaque replacement would be drawn again by the outline pass.
         if (text.nextSpanTransition(-1, text.length(), LineBackgroundSpan.class) < text.length()) return false;
         for (ReplacementSpan span : text.getSpans(0, text.length(), ReplacementSpan.class)) {
-            if (!(span instanceof NativeCaptionFormatting.LegacyOutline)
+            if (!(span instanceof NativeCaptionRuby.RubySpan)
+                    && !(span instanceof NativeCaptionFormatting.LegacyOutline)
                     && !(span instanceof NativeCaptionFormatting.RichOutline)) return false;
         }
         return true;

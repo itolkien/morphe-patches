@@ -229,9 +229,12 @@ public final class NativeCaptionFormatting {
         } else {
             edge = 0;
         }
+        int ruby = pen.patch_getRubyPart();
+        if (!NativeCaptionRuby.isPart(ruby) || TranslatedCaptionPensPatch.isAutoTranslated()) ruby = 0;
         var style = new LegacyCaptionPen.Style(pen.patch_getSegmentBackground(),
                 pen.patch_getLegacyForegroundOpacity() - 1, supportsFont(family) ? family : 0,
-                offset == 0 || offset == 2 ? offset : 1, edge, edgeColor, 0, 0,
+                offset == 0 || offset == 2 ? offset : 1, edge, edgeColor, ruby,
+                TranslatedCaptionPensPatch.isAutoTranslated() ? 0 : pen.patch_getHorizontalGroup(),
                 pen.patch_getCaptionSize() < 0 ? 100 : pen.patch_getCaptionSize());
         String emphasis = legacyEmphasis(pen.patch_isBold(), pen.patch_isUnderlined(), closing);
         if (!closing) tags.append(emphasis);
@@ -254,6 +257,10 @@ public final class NativeCaptionFormatting {
             text.setSpan(new SegmentBackground(background.rgb, background.opacity), 0, text.length(),
                     Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
+        NativeCaptionRuby.markPart(text, 0, text.length(), pen.patch_getRubyPart());
+        if (!TranslatedCaptionPensPatch.isAutoTranslated()) {
+            NativeCaptionDirection.markPacked(text, 0, text.length(), pen.patch_getHorizontalGroup());
+        }
         applyFont(text, 0, text.length(), pen.patch_getFontFamily());
         int edge = pen.patch_getPenEdge();
         int opacity = pen.patch_getForegroundOpacity();
@@ -275,6 +282,8 @@ public final class NativeCaptionFormatting {
 
     static void applyLegacyPen(Spannable text, int start, int end, LegacyCaptionPen.Style style) {
         int flags = Spanned.SPAN_EXCLUSIVE_EXCLUSIVE;
+        NativeCaptionRuby.markPart(text, start, end, style.ruby());
+        NativeCaptionDirection.markPacked(text, start, end, style.horizontalGroup());
         if (style.background() != null) text.setSpan(style.background(), start, end, flags);
         if (style.opacity() >= 0) text.setSpan(new LegacyOpacity(style.opacity()), start, end, flags);
         // Android's script spans read the current paint ascent to place the baseline.
@@ -772,6 +781,7 @@ public final class NativeCaptionFormatting {
             markLines(visible, style);
             markLines(full, style);
         }
+        NativeCaptionDirection.markSingleRow(view, visible, full, style);
         var frame = window.patch_getStyledCue() instanceof StableCaptionBlocks.Cue cue
                 ? cue.patch_getBlockFrame() : null;
         if (BilingualCaptionAppearance.independent() && frame != null && frame.nativeStyle
@@ -840,7 +850,8 @@ public final class NativeCaptionFormatting {
             if (hasSoftShadow) text = suppressRichSoftShadows((Spanned) text,
                     overrideEdge || (systemEdge && userEdge == 0));
         }
-        return appearance.applyText(text);
+        text = appearance.applyText(NativeCaptionRuby.layoutText(text, appearance));
+        return NativeCaptionDirection.withViewportLimit(row, text);
     }
 
     private static CharSequence suppressRichSoftShadows(Spanned text, boolean override) {
