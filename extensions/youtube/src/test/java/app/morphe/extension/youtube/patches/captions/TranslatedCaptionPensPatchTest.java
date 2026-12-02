@@ -46,6 +46,22 @@ public class TranslatedCaptionPensPatchTest {
         assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(0));
     }
 
+    @Test public void translatedTrackKeepsWindowStyleAndStillUsesDefaultPen() {
+        var attributes = new org.xml.sax.helpers.AttributesImpl();
+        attributes.addAttribute("", "ju", "ju", "CDATA", "1");
+        attributes.addAttribute("", "pd", "pd", "CDATA", "1");
+        attributes.addAttribute("", "wfc", "wfc", "CDATA", "1122867");
+        attributes.addAttribute("", "wfo", "wfo", "CDATA", "96");
+        try {
+            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+            assertEquals(new NativeCaptionFormatting.WindowStyle(1, true, 0x112233, 96, 0, null),
+                    NativeCaptionFormatting.readWindowStyle(attributes, null));
+            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
+        } finally {
+            TranslatedCaptionPensPatch.setParsedRequest(null);
+        }
+    }
+
     @Test public void originalTrackParsedAfterTranslatedKeepsPens() {
         // Cached original tracks are parsed without a new url request.
         TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
@@ -190,8 +206,30 @@ public class TranslatedCaptionPensPatchTest {
 
     private static void assertPublisherInputUnchanged(String xml) throws Exception {
         byte[] source = xml.getBytes(StandardCharsets.UTF_8);
-        try (var stream = TranslatedCaptionPensPatch.repairPublisherInput(new ByteArrayInputStream(source))) {
+        // The JVM has no patch-installed capability flag. Exercise the installed parser path explicitly.
+        var repair = TranslatedCaptionPensPatch.class.getDeclaredMethod(
+                "repairInput", java.io.InputStream.class, boolean.class);
+        repair.setAccessible(true);
+        var publisher = TranslatedCaptionPensPatch.class.getDeclaredField("isTranslatedPublisherTrack");
+        publisher.setAccessible(true);
+        boolean preservePublisher = Boolean.TRUE.equals(((ThreadLocal<?>) publisher.get(null)).get());
+        try (var stream = (java.io.InputStream) repair.invoke(
+                null, new ByteArrayInputStream(source), preservePublisher)) {
             assertArrayEquals(source, stream.readAllBytes());
+        }
+    }
+
+    @Test public void uninstalledPublisherBridgeKeepsNativePenFallback() throws Exception {
+        try {
+            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+            try (var stream = TranslatedCaptionPensPatch.repairPublisherInput(
+                    new ByteArrayInputStream(PUBLISHER.getBytes(StandardCharsets.UTF_8)))) {
+                assertArrayEquals(PUBLISHER.getBytes(StandardCharsets.UTF_8), stream.readAllBytes());
+            }
+            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
+            assertFalse(TranslatedCaptionPensPatch.preservesPublisherPens());
+        } finally {
+            TranslatedCaptionPensPatch.setParsedRequest(null);
         }
     }
 

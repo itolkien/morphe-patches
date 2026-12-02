@@ -59,6 +59,67 @@ class CaptionViewportPatchTest {
                         )
                     }, "Translated text replacement must work on Android 13")
                 }
+                val legacy = "${extension}LegacyCaptionPen;"
+                val restores = Fingerprint(filters = listOf(methodCall(name = "restore", definingClass = legacy)))
+                    .matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
+                val appearance = Fingerprint(
+                    definingClass = "${extension}CaptionAppearanceStyle;",
+                    name = "isPatchIncluded",
+                ).method.implementation!!.instructions.first() as WideLiteralInstruction
+                val publisherCapability = appearance.wideLiteral == 1L
+                println("Publisher caption capability on ${packageMetadata.versionName}: $publisherCapability")
+                if (packageMetadata.versionName in setOf("21.30.216", "21.47.483")) {
+                    assertTrue(publisherCapability, "Preserve the accepted publisher contract")
+                }
+                val outlines = Fingerprint(filters = listOf(methodCall(name = "drawCaptionLayout",
+                    definingClass = "${extension}CaptionAppearanceStyle;"))).matchAllOrNull().orEmpty()
+                    .filterNot { it.classDef.type.startsWith(extension) }
+                assertEquals(if (publisherCapability) 1 else 0,
+                    outlines.size)
+                if (publisherCapability) {
+                    val penSize = Fingerprint(
+                        name = "patch_getCaptionSize",
+                        returnType = "I",
+                        parameters = emptyList(),
+                    ).matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
+                    assertEquals(1, penSize.size, "Legacy must receive the stock sz pen field")
+                    val publisherCue = Fingerprint(name = "patch_hasPublisherPlacement",
+                        returnType = "Z", parameters = emptyList()).matchAllOrNull().orEmpty()
+                        .filterNot { it.classDef.type.startsWith(extension) }
+                    assertEquals(1, publisherCue.size, "Publisher placement must reach the native cue")
+                    val hook = restores.single()
+                    val call = hook.instructionMatches.single().methodReference
+                    assertEquals(listOf("Ljava/lang/CharSequence;"), call.parameterTypes.map(CharSequence::toString))
+                    assertEquals("Ljava/lang/CharSequence;", call.returnType)
+                    val cue = CaptionCueToStringFingerprint
+                    val nativeCue = mutableClassDefBy(cue.originalClassDef.type)
+                    val sameRowPlacement = nativeCue.methods.single { it.name == "patch_hasSameWindowRowPlacement" }
+                    assertEquals(listOf("Ljava/lang/Object;"),
+                        sameRowPlacement.parameterTypes.map(CharSequence::toString))
+                    assertEquals("Z", sameRowPlacement.returnType)
+                    val fields = sameRowPlacement.implementation!!.instructions.mapNotNull {
+                        (it as? ReferenceInstruction)?.reference
+                    }.map(Any::toString)
+                    val placement = CaptionSettingsPlacementFingerprint.instructionMatches.take(5).map {
+                        it.fieldReference.toString()
+                    }
+                    assertEquals(2, fields.count { it == placement[0] })
+                    assertEquals(2, fields.count { it == placement[4] })
+                    assertTrue(fields.none { it in placement.subList(1, 4) },
+                        "Row reuse must ignore outer coordinates and visibility")
+                    listOf("patch_getOriginalCaptionVisible", "patch_getOriginalCaptionFull")
+                        .forEachIndexed { index, getter ->
+                            val method = nativeCue.methods.single { it.name == getter }
+                            val read = method.implementation!!.instructions.first() as ReferenceInstruction
+                            assertEquals(cue.instructionMatches[index + 2].fieldReference.toString(),
+                                read.reference.toString())
+                        }
+                    val reuse = Fingerprint(filters = listOf(methodCall(name = "canReuseCue",
+                        definingClass = "${extension}NativeCaptionFormatting;"))).matchAllOrNull().orEmpty()
+                    assertEquals(2, reuse.size, "Both native presenters must check the bound cue")
+                } else {
+                    assertTrue(restores.isEmpty(), "The stock legacy parser must remain in place")
+                }
             }
         }
         Patcher(PatcherConfig(File(apkPath), workspace, verifier = SdkDexVerifier(sdk), validate = true)).use { patcher ->
