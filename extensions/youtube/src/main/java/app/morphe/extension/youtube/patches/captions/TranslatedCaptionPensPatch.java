@@ -129,19 +129,22 @@ public class TranslatedCaptionPensPatch {
      * <p>Called before a caption track file is decoded.
      */
     public static InputStream repairInput(@Nullable InputStream input) throws IOException {
-        return repairInput(input, false);
+        return repairInput(input, false, false);
     }
 
     /** Parser behavior follows the native hooks that were actually installed. */
     public static InputStream repairPublisherInput(@Nullable InputStream input) throws IOException {
         return repairInput(input, CaptionAppearanceStyle.isPatchIncluded()
-                        && Boolean.TRUE.equals(isTranslatedPublisherTrack.get()));
+                        && Boolean.TRUE.equals(isTranslatedPublisherTrack.get()),
+                DarkTextCaptionPair.isPatchIncluded());
     }
 
-    private static InputStream repairInput(@Nullable InputStream input, boolean publisher) throws IOException {
+    private static InputStream repairInput(@Nullable InputStream input, boolean publisher, boolean darkPairBridge) throws IOException {
         visiblePublisherPens.remove();
         boolean repair = isAutoTranslated() && isParsedAutomatic();
-        if (input == null || (!publisher && !repair
+        boolean darkPair = darkPairBridge && !isAutoTranslated();
+        if (darkPairBridge) DarkTextCaptionPair.finish();
+        if (input == null || (!publisher && !repair && !darkPair
                 && !StableCaptionBlocks.isCapturing() && !CaptionTracks.observing())) return input;
         CaptionInputReplay.Copy copy = CaptionInputReplay.copy(input, CaptionXml.MAX_BYTES);
         if (!copy.complete) {
@@ -152,6 +155,7 @@ public class TranslatedCaptionPensPatch {
         Document document = CaptionXml.read(copy.bytes);
         // Capture the source captions before the repair removes events from the document.
         StableCaptionBlocks.capture(document);
+        if (darkPair) DarkTextCaptionPair.capture(document);
         if (publisher) {
             Set<Integer> pens = TranslatedPublisherPenPolicy.visiblePens(document);
             if (!pens.isEmpty()) visiblePublisherPens.set(pens);
