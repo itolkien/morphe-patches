@@ -2587,4 +2587,5 @@ Some overlapping layers, edge effects, window borders and advanced typography ar
 Community captions play in time with the video even when YouTube CC is off or no YouTube caption track is available. Use Off or Turn off NekoCap to stop them.
 
 Discovery sends the video ID, not YouTube cookies or account credentials. Caption content is downloaded only after you select a track. This experimental feature is intended for the Watch player and depends on NekoCap availability."</string>
+    <string name="morphe_captions_about_community_ass_summary">"ASS/SSA tracks use libass to preserve their styles and animations; ordinary tracks use the Morphe text renderer. ASS/SSA layout follows the subtitle script rather than normal appearance controls. Missing custom fonts may change the result."</string>
 </resources>
