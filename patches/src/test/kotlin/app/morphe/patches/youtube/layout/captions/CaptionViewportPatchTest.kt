@@ -76,6 +76,23 @@ class CaptionViewportPatchTest {
                     .filterNot { it.classDef.type.startsWith(extension) }
                 assertEquals(if (publisherCapability) 1 else 0,
                     outlines.size)
+                run {
+                    val selector = "${extension}DarkTextCaptionPair;"
+                    val enabled = (Fingerprint(definingClass = selector, name = "isPatchIncluded")
+                        .method.implementation!!.instructions.first() as WideLiteralInstruction).wideLiteral != 0L
+                    if (packageMetadata.versionName in setOf("21.30.216", "21.45.90", "21.46.524", "21.47.483")) assertTrue(enabled)
+                    println("Transparent caption capability on ${packageMetadata.versionName}: $enabled")
+                        val sampler = mutableClassDefBy(CaptionSamplerFingerprint.originalClassDef.type)
+                            .methods.single { it.name == "patch_getOriginalCaptions" }
+                        val count = sampler.implementation!!.instructions.count {
+                            val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+                            ref?.definingClass == selector && ref.name == "sampleText"
+                        }
+                        assertEquals(if (enabled) 2 else 0, count, "Visible and reserved text must use the same compatibility selection")
+                        val bind = Fingerprint(filters = listOf(methodCall(name = "bind", definingClass = selector)))
+                            .matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
+                        assertEquals(if (enabled) 1 else 0, bind.size, "Attach source evidence to the native history once")
+                    }
                 if (publisherCapability) {
                     val penSize = Fingerprint(
                         name = "patch_getCaptionSize",
