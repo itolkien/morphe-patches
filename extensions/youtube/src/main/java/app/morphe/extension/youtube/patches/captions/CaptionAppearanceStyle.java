@@ -309,7 +309,11 @@ public final class CaptionAppearanceStyle {
     static boolean canDrawOutline(Spanned text) {
         // A paragraph background or opaque replacement would be drawn again by the outline pass.
         if (text.nextSpanTransition(-1, text.length(), LineBackgroundSpan.class) < text.length()) return false;
-        return text.nextSpanTransition(-1, text.length(), ReplacementSpan.class) >= text.length();
+        for (ReplacementSpan span : text.getSpans(0, text.length(), ReplacementSpan.class)) {
+            if (!(span instanceof NativeCaptionFormatting.LegacyOutline)
+                    && !(span instanceof NativeCaptionFormatting.RichOutline)) return false;
+        }
+        return true;
     }
 
     static boolean hasDeclaredStylePreference(int preset, boolean customFieldPresent) {

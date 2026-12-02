@@ -20,12 +20,9 @@ import app.morphe.patcher.extensions.InstructionExtensions.addInstruction
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
-import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
-import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
-import app.morphe.patches.youtube.misc.playservice.is_21_33_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
 import app.morphe.util.addInstructionsAtControlFlowLabel
 import com.android.tools.smali.dexlib2.Opcode
@@ -93,7 +90,7 @@ internal val translatedCaptionPensPatch = patch(
         CaptionFileParserFingerprint.instructionMatches.last().getMethodCalled().addInstructions(
             0,
             """
-                invoke-static { p1 }, $EXTENSION_CLASS->repairInput(Ljava/io/InputStream;)Ljava/io/InputStream;
+                invoke-static { p1 }, $EXTENSION_CLASS->repairPublisherInput(Ljava/io/InputStream;)Ljava/io/InputStream;
                 move-result-object p1
             """
         )
@@ -107,20 +104,14 @@ internal val translatedCaptionPensPatch = patch(
                 move-result p1
             """
         )
-        if (is_21_30_or_greater && !is_21_33_or_greater) {
+        val penEdits = mutableListOf<() -> Unit>()
+        try {
             val parser = TimedTextPenDefinitionFingerprint
             val fields = parser.instructionMatches
             val offset = fields[1].fieldReference
             check(offset.definingClass == penLookup.returnType)
             val color = fields[5].getInstruction<OneRegisterInstruction>().registerA
             val attributes = fields[4].getInstruction<FiveRegisterInstruction>().registerC
-            parser.method.addInstructions(
-                fields[6].index,
-                """
-                    invoke-static { v$color, v$attributes }, $EXTENSION_CLASS->explicitForegroundColor(Ljava/lang/String;Lorg/xml/sax/Attributes;)Ljava/lang/String;
-                    move-result-object v$color
-                """,
-            )
 
             val spans = Fingerprint(
                 definingClass = penLookup.definingClass,
@@ -140,13 +131,26 @@ internal val translatedCaptionPensPatch = patch(
             val pen = spanFields[2].getInstruction<FiveRegisterInstruction>().registerC
             val scratch = spanFields[3].getInstruction<OneRegisterInstruction>().registerA
             check(scratch != pen && scratch != builder && builder != pen)
-            spans.method.addInstructionsAtControlFlowLabel(
-                spanFields[2].index,
-                """
-                    iget v$scratch, v$pen, $offset
-                    invoke-static { v$builder, v$scratch }, $EXTENSION_CLASS->applyScriptOffset(Landroid/text/SpannableStringBuilder;I)V
-                """,
-            )
+            penEdits.add {
+                parser.method.addInstructions(
+                    fields[6].index,
+                    """
+                        invoke-static { v$color, v$attributes }, $EXTENSION_CLASS->explicitForegroundColor(Ljava/lang/String;Lorg/xml/sax/Attributes;)Ljava/lang/String;
+                        move-result-object v$color
+                    """,
+                )
+                spans.method.addInstructionsAtControlFlowLabel(
+                    spanFields[2].index,
+                    """
+                        iget v$scratch, v$pen, $offset
+                        invoke-static { v$builder, v$scratch }, $EXTENSION_CLASS->applyScriptOffset(Landroid/text/SpannableStringBuilder;I)V
+                    """,
+                )
+            }
+        } catch (e: Exception) {
+            penEdits.clear()
+            println("Caption pen restoration capability unavailable: ${e.message}")
         }
+        penEdits.forEach { it() }
     }
 }

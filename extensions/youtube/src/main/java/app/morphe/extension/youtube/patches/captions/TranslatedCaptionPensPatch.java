@@ -132,9 +132,10 @@ public class TranslatedCaptionPensPatch {
         return repairInput(input, false);
     }
 
-    /** The existing native publisher bridge is installed on this YouTube version. */
+    /** Parser behavior follows the native hooks that were actually installed. */
     public static InputStream repairPublisherInput(@Nullable InputStream input) throws IOException {
-        return repairInput(input, Boolean.TRUE.equals(isTranslatedPublisherTrack.get()));
+        return repairInput(input, CaptionAppearanceStyle.isPatchIncluded()
+                        && Boolean.TRUE.equals(isTranslatedPublisherTrack.get()));
     }
 
     private static InputStream repairInput(@Nullable InputStream input, boolean publisher) throws IOException {

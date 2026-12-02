@@ -858,6 +858,9 @@ public final class StableCaptionBlocks {
             }
             return result;
         }
-        return new StaticLayout(text, paint, width, alignment, spacingMult, spacingAdd, includePad);
+        StaticLayout authored = NativeCaptionFormatting.layout(text, paint, width, alignment,
+                spacingMult, spacingAdd, includePad);
+        return authored != null ? authored : new StaticLayout(text, paint, width, alignment,
+                spacingMult, spacingAdd, includePad);
     }
 }
