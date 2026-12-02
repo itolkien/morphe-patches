@@ -1,6 +1,8 @@
 package app.morphe.extension.youtube.patches.captions;
 
 import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
 
@@ -12,6 +14,8 @@ import java.util.TreeSet;
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.patches.VideoFormat;
 import app.morphe.extension.youtube.patches.VideoInformation;
+import app.morphe.extension.youtube.patches.captions.CaptionViewportPolicy.Bounds;
+import app.morphe.extension.youtube.patches.captions.CaptionViewportPolicy.CompactFit;
 import app.morphe.extension.youtube.shared.PlayerType;
 
 /** Debug-only playback events. Caption text and URLs are excluded. */
@@ -39,6 +43,63 @@ public final class CaptionPlaybackTrace {
 
     private static String context() {
         return "video=" + VideoInformation.getVideoId() + " type=" + PlayerType.getCurrent();
+    }
+
+    static void playerState() {
+        if (ENABLED) log("player", context() + " compact=" + CaptionViewportPatch.isCompactCaptionViewport());
+    }
+
+    static void legacyGate(Enum<?> type, boolean pipOverride) {
+        if (ENABLED) log("gate-legacy", context() + " overlayType=" + type + " pipOverride=" + pipOverride);
+    }
+
+    private static boolean traceMiniplayer() {
+        if (!ENABLED) return false;
+        PlayerType player = PlayerType.getCurrent();
+        return player == PlayerType.WATCH_WHILE_MINIMIZED
+                || player == PlayerType.WATCH_WHILE_SLIDING_MINIMIZED_MAXIMIZED;
+    }
+
+    static void miniplayerGate(View overlay, boolean nativeAllowed, boolean allowed) {
+        if (traceMiniplayer()) log("mini-gate", context() + " nativeAllowed=" + nativeAllowed
+                + " allowed=" + allowed + " " + overlayState(overlay));
+    }
+
+    private static String overlayState(View overlay) {
+        var parent = overlay.getParent();
+        return "overlay=" + CaptionWidthTrace.id(overlay) + " " + geometry(overlay)
+                + " attached=" + overlay.isAttachedToWindow() + " shown=" + overlay.isShown()
+                + " visibility=" + overlay.getVisibility()
+                + " parent=" + (parent instanceof View view ? view.getClass().getSimpleName() + "/"
+                    + view.getWidth() + "x" + view.getHeight() + "/visibility=" + view.getVisibility() : "none");
+    }
+
+    static void viewportLayout(ViewGroup view) {
+        int visibleWindows = 0;
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof StableCaptionBlocks.Window && child.getVisibility() == View.VISIBLE) visibleWindows++;
+        }
+        log("layout", context() + " viewport=" + CaptionWidthTrace.id(view) + " " + geometry(view)
+                + " shown=" + view.isShown() + " visibility=" + view.getVisibility()
+                + " windowVisibility=" + view.getWindowVisibility()
+                + " activeWindows=" + visibleWindows + '/' + view.getChildCount());
+    }
+
+    static void draw(View view, String path) {
+        if (!ENABLED) return;
+        log("draw-" + path, context() + " " + geometry(view)
+                + " shown=" + view.isShown() + " alpha=" + view.getAlpha());
+    }
+
+    static void compactFit(ViewGroup view, Bounds group, Bounds area, CompactFit fit) {
+        log("fit", context() + " viewport=" + CaptionWidthTrace.id(view) + " group=" + group
+                + " area=" + area + " scale=" + fit.scale());
+    }
+
+    private static String geometry(View view) {
+        return "measured=" + view.getMeasuredWidth() + 'x' + view.getMeasuredHeight()
+                + " layout=" + view.getLeft() + ',' + view.getTop() + '+' + view.getWidth() + 'x' + view.getHeight();
     }
 
     static void ccSelection(PreferredCaptionLanguagePatch.CaptionTrackInterface track, String reason) {

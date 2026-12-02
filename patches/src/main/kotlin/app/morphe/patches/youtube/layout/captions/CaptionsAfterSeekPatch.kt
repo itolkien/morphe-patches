@@ -7,7 +7,6 @@
 
 package app.morphe.patches.youtube.layout.captions
 
-import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructionsWithLabels
 import app.morphe.patcher.extensions.InstructionExtensions.getInstruction
 import app.morphe.patcher.patch.patch
@@ -43,18 +42,21 @@ internal val captionsAfterSeekPatch = patch(
             val loadChunkMethod = it.method.cloneMutable(name = "patch_loadCaptionChunk")
             it.classDef.methods.add(loadChunkMethod)
 
-            // Index 0: no local register is written yet, so v0 is free if the method has local registers.
-            var method = it.method
-            if (method.p0Register == 0) method = method.cloneParameters()
-            method.addInstructions(
+            // Keep the seek position in p1 while reading the previous cue time into v0/v1.
+            val method = if (it.method.p0Register < 2) it.method.cloneParameters() else it.method
+            method.addInstructionsWithLabels(
                 0,
                 """
                     invoke-virtual { p0, p1, p2 }, $loadChunkMethod
                     iget-object v0, p0, $captionWindowsField
                     iget-object v0, v0, $captionTimesField
                     invoke-static { v0, p1, p2 }, $EXTENSION_CLASS->getCaptionStartTime(Ljava/util/List;J)J
-                    move-result-wide p1
+                    move-result-wide v0
+                    cmp-long p1, p1, v0
+                    if-eqz p1, :done
+                    move-wide p1, v0
                     invoke-virtual { p0, p1, p2 }, $loadChunkMethod
+                    :done
                     return-void
                 """
             )
