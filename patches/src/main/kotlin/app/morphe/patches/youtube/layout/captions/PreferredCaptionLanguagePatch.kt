@@ -12,6 +12,9 @@ import app.morphe.patcher.Fingerprint
 import app.morphe.patcher.extensions.InstructionExtensions.addInstructions
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.addFreeRegisters
+import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
+import app.morphe.patcher.util.numberOfParameterRegisters
 import app.morphe.patcher.util.addMethod
 import app.morphe.patcher.util.addPatchInterface
 import app.morphe.patcher.util.getReference
@@ -26,10 +29,12 @@ import app.morphe.patches.youtube.shared.hookVideoStarted
 import app.morphe.patches.youtube.shared.startVideoInformerPatch
 import app.morphe.patches.youtube.video.information.onCreateHook
 import app.morphe.patches.youtube.video.information.videoInformationPatch
+import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.iface.reference.Reference
 
 private const val EXTENSION_CLASS =
@@ -374,6 +379,46 @@ internal val preferredCaptionLanguagePatch = patch(
                     check-cast v$track, $trackType
                 """
             )
+        }
+
+        // Use the same ready boundaries as saved-session restoration, after its policy has run.
+        val gates = listOf(SubtitleManagerDefaultTrackGateFingerprint, SubtitleManagerManifestTrackGateFingerprint)
+        val callback = gates.first().method
+        check(gates.all { it.method == callback } && !AccessFlags.STATIC.isSet(callback.accessFlags))
+        val playback = mutableClassDefBy(callback.definingClass).fields.single {
+            !AccessFlags.STATIC.isSet(it.accessFlags) && it.type.startsWith("L") &&
+                    it.type != "Ljava/lang/String;" && it.type in callback.parameterTypes
+        }
+        val argument = 1 + callback.parameterTypes.takeWhile { it.toString() != playback.type }
+            .sumOf { if (it.toString() in setOf("J", "D")) 2 else 1 }
+        val code = callback.implementation!!.instructions.toList()
+        val sites = gates.map { gate ->
+            val consumer = gate.instructionMatches.last().instruction.getReference<MethodReference>()
+            val index = code.indices.single {
+                it >= 2 && code[it].getReference<MethodReference>() == consumer &&
+                        code[it - 1].opcode == Opcode.NEW_INSTANCE && code[it - 2].opcode == Opcode.IF_EQZ
+            } - 2
+            val enabled = code[index] as OneRegisterInstruction
+            check(code[index - 1].opcode == Opcode.MOVE_RESULT &&
+                    (code[index - 1] as OneRegisterInstruction).registerA == enabled.registerA)
+            index to enabled.registerA
+        }
+        // The helper copies parameters into the original register slots. Reserving their full
+        // width keeps the real pX arguments intact when native code reuses those original slots.
+        val (ownedCallback, prologue) = callback.addFreeRegisters(callback.numberOfParameterRegisters)
+        for ((index, enabled) in sites.sortedByDescending { it.first }) {
+            ownedCallback.addInstructionsAtControlFlowLabel(index + prologue, """
+                move-object/from16 t0, p0
+                iget-object t1, t0, $playback
+                if-eqz t1, :unchanged
+                move-object/from16 t2, p$argument
+                if-ne t1, t2, :unchanged
+                move/from16 t3, v$enabled
+                invoke-static { t3 }, Lapp/morphe/extension/youtube/patches/captions/AutoCaptionsPatch;->enableRememberedCaptions(Z)Z
+                move-result v$enabled
+                :unchanged
+                nop
+            """)
         }
     }
 }

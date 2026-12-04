@@ -115,6 +115,11 @@ public class AutoCaptionsPatch {
                 ? ManualVisibility.migrateShorts(Settings.SHORTS_AUTO_CAPTIONS_STYLE.get()) : shorts;
     }
 
+    /** Applied only at the owned native default-selection gates, never to clear events. */
+    public static boolean enableRememberedCaptions(boolean nativeEnabled) {
+        return nativeEnabled || rememberedVisibility() == ManualVisibility.ON;
+    }
+
     public static boolean hasRememberedChoice(boolean shorts) {
         ManualVisibility visibility = rememberedVisibility(shorts);
         return visibility == ManualVisibility.ON || visibility == ManualVisibility.OFF;
