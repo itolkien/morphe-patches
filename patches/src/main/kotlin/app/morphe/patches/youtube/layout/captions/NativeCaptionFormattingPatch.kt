@@ -418,6 +418,10 @@ private fun hookPublisherPen() {
             call.index + 1,
             "invoke-static { v$builder, v$pen }, $EXTENSION_CLASS->applyPen(Landroid/text/SpannableStringBuilder;Ljava/lang/Object;)V"
         )
+        it.method.addInstructionsAtControlFlowLabel(
+            call.index,
+            "invoke-static { v$builder, v$pen }, $EXTENSION_CLASS->applyPublisherSize(Landroid/text/Spannable;Ljava/lang/Object;)V"
+        )
     }
 }
 

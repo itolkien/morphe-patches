@@ -93,6 +93,32 @@ class CaptionViewportPatchTest {
                 ).method.implementation!!.instructions.first() as WideLiteralInstruction
                 val publisherCapability = appearance.wideLiteral == 1L
                 println("Publisher caption capability on ${packageMetadata.versionName}: $publisherCapability")
+                val sizeHooks = Fingerprint(filters = listOf(methodCall(name = "applyPublisherSize",
+                    definingClass = "${extension}NativeCaptionFormatting;"))).matchAllOrNull().orEmpty()
+                    .filterNot { it.classDef.type.startsWith(extension) }
+                assertEquals(if (publisherCapability) 1 else 0, sizeHooks.size)
+                for (hook in sizeHooks) {
+                    val instructions = hook.method.implementation!!.instructions.toList()
+                    val index = instructions.indexOfFirst {
+                        ((it as? ReferenceInstruction)?.reference as? MethodReference)?.name == "applyPublisherSize"
+                    }
+                    val size = instructions[index] as com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+                    val script = instructions[index + 1] as com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+                    val pen = instructions[index + 2] as com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
+                    assertEquals("applyScriptOffset", ((script as ReferenceInstruction).reference as MethodReference).name)
+                    assertEquals("applyPen", ((pen as ReferenceInstruction).reference as MethodReference).name)
+                    assertEquals(size.registerC, script.registerC)
+                    assertEquals(size.registerC, pen.registerC)
+                    assertEquals(size.registerD, pen.registerD)
+                    val offset = instructions[index - 1] as com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
+                    assertEquals(size.registerD, offset.registerB, "Use the pen owning the native script offset")
+                    assertEquals(script.registerD, offset.registerA)
+                    assertTrue(instructions.take(index).any {
+                        val ref = (it as? ReferenceInstruction)?.reference as? MethodReference
+                        ref?.definingClass == "Landroid/text/style/RelativeSizeSpan;" && ref.name == "<init>"
+                    }, "Replace the already-created Rich size span before applying the script offset")
+                }
+                println("Web publisher size hook on ${packageMetadata.versionName}: ${sizeHooks.size}")
                 if (packageMetadata.versionName in setOf("21.30.216", "21.47.483")) {
                     assertTrue(publisherCapability, "Preserve the accepted publisher contract")
                 }

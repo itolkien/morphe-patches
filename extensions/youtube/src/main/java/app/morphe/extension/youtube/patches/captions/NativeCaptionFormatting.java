@@ -249,6 +249,21 @@ public final class NativeCaptionFormatting {
         return bold ? (underline ? "<b><u>" : "<b>") : (underline ? "<u>" : "");
     }
 
+    /** Replace the native publisher size before script spans measure their baseline. */
+    public static void applyPublisherSize(Spannable text, Object source) {
+        if (!(source instanceof Pen pen)) return;
+        int size = pen.patch_getCaptionSize();
+        if (size < 0 || size >= 100) return;
+        for (RelativeSizeSpan span : text.getSpans(0, text.length(), RelativeSizeSpan.class)) {
+            // The Rich parser creates one plain size span covering this pen's entire segment.
+            if (span.getClass() != RelativeSizeSpan.class || text.getSpanStart(span) != 0
+                    || text.getSpanEnd(span) != text.length()) continue;
+            int flags = text.getSpanFlags(span);
+            text.removeSpan(span);
+            text.setSpan(new RelativeSizeSpan(publisherSizeScale(size)), 0, text.length(), flags);
+        }
+    }
+
     public static void applyPen(SpannableStringBuilder text, Object source) {
         if (text.length() == 0 || !(source instanceof Pen pen)
                 || (TranslatedCaptionPensPatch.isAutoTranslated()
@@ -446,14 +461,14 @@ public final class NativeCaptionFormatting {
         }
     }
 
-    static float legacySizeScale(int size) {
-        // Match the stock Rich parser, including its sub-100 scale.
-        return size < 100 ? size / 100.0f : 1.0f + ((size - 100) / 100.0f) * 0.25f;
+    static float publisherSizeScale(int size) {
+        // SRV3 sizes use a quarter of the distance from 100%, including smaller text.
+        return 1.0f + ((size - 100) / 100.0f) * 0.25f;
     }
 
     static final class LegacySize extends RelativeSizeSpan {
         LegacySize(int size) {
-            super(legacySizeScale(size));
+            super(publisherSizeScale(size));
         }
 
         // Native presenters compare spans when deciding whether a window still fits its cue.

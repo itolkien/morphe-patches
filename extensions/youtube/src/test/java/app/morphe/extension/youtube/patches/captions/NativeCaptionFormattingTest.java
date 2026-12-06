@@ -387,17 +387,29 @@ public class NativeCaptionFormattingTest {
     }
 
     @Test
-    public void legacySizeMarkerRoundTripsAndMatchesRichScale() {
+    public void publisherSmallSizesMatchWebWithoutChangingNormalOrLargeText() {
+        assertEquals(0.75f, publisherSizeScale(0), 0f);
+        assertEquals(0.8f, publisherSizeScale(20), 0f);
+        assertEquals(54f, 67.5f * publisherSizeScale(20), 0f);
+        assertEquals(0.825f, publisherSizeScale(30), 0.000001f);
+        assertEquals(0.9975f, publisherSizeScale(99), 0.000001f);
+        assertEquals(1f, publisherSizeScale(100), 0f);
+        assertEquals(1.2f, publisherSizeScale(180), 0f);
+        assertEquals(1.5f, publisherSizeScale(300), 0f);
+    }
+
+    @Test
+    public void legacySizeMarkerRoundTripsAndMatchesWebScale() {
         for (int packed : new int[]{0, 1}) {
             for (int size : new int[]{0, 30, 100, 300, Integer.MAX_VALUE}) {
                 var style = new LegacyCaptionPen.Style(null, 0, 3, 2, 3, 0xFFABCDEF, 1, packed, size);
                 assertEquals(style, LegacyCaptionPen.parse(LegacyCaptionPen.tag(style)));
             }
         }
-        assertEquals(0f, legacySizeScale(0), 0f);
-        assertEquals(0.30f, legacySizeScale(30), 0f);
-        assertEquals(1f, legacySizeScale(100), 0f);
-        assertEquals(1.50f, legacySizeScale(300), 0f);
+        assertEquals(0.75f, publisherSizeScale(0), 0f);
+        assertEquals(0.825f, publisherSizeScale(30), 0f);
+        assertEquals(1f, publisherSizeScale(100), 0f);
+        assertEquals(1.50f, publisherSizeScale(300), 0f);
         var small = new LegacyCaptionPen.Style(null, -1, 0, 1, 3, 0, 0, 0, 30);
         var large = new LegacyCaptionPen.Style(null, -1, 0, 1, 3, 0, 0, 0, 300);
         assertFalse(LegacyCaptionPen.canJoinOutline(small, 5, large, 5));
