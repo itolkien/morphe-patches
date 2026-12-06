@@ -18,6 +18,8 @@ import app.morphe.extension.youtube.patches.VideoInformation;
 /** Measurement and placement for the subtitle viewport of the selected video. */
 public final class CaptionViewportPolicy {
     private static final int DEFAULT_SCALE_PERCENTAGE = 100;
+    private static final int PUBLISHER_WEB_INSET = 2;
+    private static final int PUBLISHER_WEB_SAFE_SIZE = 100 - 2 * PUBLISHER_WEB_INSET;
 
     public record Bounds(float left, float top, float right, float bottom) {
         float width() {
@@ -49,6 +51,91 @@ public final class CaptionViewportPolicy {
 
     static float scaleFontSize(float size, int percentage) {
         return percentage == DEFAULT_SCALE_PERCENTAGE ? size : size * percentage / DEFAULT_SCALE_PERCENTAGE;
+    }
+
+    // Web's base-size formula uses the video and caption surface separately.
+    static float publisherBaseFontPixels(float videoWidth, float videoHeight,
+                                         int playerWidth, int playerHeight, float nativeScale) {
+        float size = videoHeight >= videoWidth
+                ? playerWidth * (16f / (playerHeight > playerWidth * 1.3f ? 480f : 640f))
+                : videoHeight * (16f / 360f);
+        return size * nativeScale;
+    }
+
+    static int publisherWebInset(int dimension) {
+        return (int) (dimension * (long) PUBLISHER_WEB_INSET / 100);
+    }
+
+    static int publisherWebSafeSize(int dimension) {
+        return (int) (dimension * (long) PUBLISHER_WEB_SAFE_SIZE / 100);
+    }
+
+    private static int publisherWidthShare(int anchor, int percent) {
+        return switch (anchor & 7) {
+            case 1 -> 100 - percent;
+            case 2 -> 2 * Math.min(percent, 100 - percent);
+            case 4 -> percent;
+            default -> -1;
+        };
+    }
+
+    static int publisherWebWidth(int width, int anchor, int percent) {
+        if (width <= 0 || percent < 0 || percent > 100) return -1;
+        int share = publisherWidthShare(anchor, percent);
+        return share < 0 ? -1 : (int) (width * (long) PUBLISHER_WEB_SAFE_SIZE * share / 10000);
+    }
+
+    /** Retain the native presenter reservations, rather than widening into controls. */
+    static int publisherWebMeasureWidth(int width, int anchor, int percent, int nativeCap) {
+        if (nativeCap <= 0 || nativeCap > width) return nativeCap;
+        int web = publisherWebWidth(width, anchor, percent);
+        if (web <= 0) return nativeCap;
+        int x = (int) (width * (long) percent / 100);
+        int raw = switch (anchor & 7) {
+            case 1 -> width - x;
+            case 2 -> 2 * Math.min(x, width - x);
+            case 4 -> x;
+            default -> -1;
+        };
+        if (raw < nativeCap) return nativeCap;
+        return Math.max(1, web - (raw - nativeCap));
+    }
+
+    /**
+     * Native fonts can be wider than Web fonts. The single-word rescue may use the outer
+     * 2% margin only when the measured window still fits the physical player and reservations.
+     */
+    static int publisherCenteredWidthLimit(int width, int percent, int webCap) {
+        int web = publisherWebWidth(width, 2, percent);
+        if (web <= 0 || webCap <= 0 || webCap > web) return webCap;
+        int x = publisherWebInset(width) + (int) (publisherWebSafeSize(width) * (long) percent / 100);
+        return Math.max(webCap, 2 * Math.min(x, width - x) - (web - webCap));
+    }
+
+    /** Alternate measurement omits ah. Use the same Web cap with native edge reservations. */
+    static int alternatePublisherWebWidth(int width, int anchor, int percent, int left, int right) {
+        int web = publisherWebWidth(width, anchor, percent);
+        if (web <= 0 || left < 0 || right < 0) return -1;
+        long reservation = switch (anchor & 7) {
+            case 1 -> right;
+            case 2 -> (long) left + right;
+            case 4 -> left;
+            default -> -1;
+        };
+        return reservation < 0 || reservation >= web ? -1 : (int) (web - reservation);
+    }
+
+    /** The alternate presenter has no per-cue q/r method, so use the same anchor operands. */
+    static int publisherWebPosition(int dimension, int measuredSize, int anchor, int percent, int nativePosition) {
+        if (dimension <= 0 || measuredSize <= 0 || percent < 0 || percent > 100) return nativePosition;
+        int position = publisherWebInset(dimension)
+                + (int) (publisherWebSafeSize(dimension) * (long) percent / 100);
+        return switch (anchor) {
+            case 1 -> position;
+            case 2 -> position - measuredSize / 2;
+            case 4 -> position - measuredSize;
+            default -> nativePosition;
+        };
     }
 
     /** Places an authored anchor inside the alternate presenter's 15% safe-area margins. */

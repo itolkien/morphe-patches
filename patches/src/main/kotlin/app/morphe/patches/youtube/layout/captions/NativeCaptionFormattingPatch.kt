@@ -21,6 +21,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.util.addInstructionsAtControlFlowLabel
 import app.morphe.patcher.util.addPatchInterface
+import app.morphe.util.cloneMutable
 import app.morphe.patcher.util.proxy.mutableTypes.MutableField.Companion.toMutable
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod
 import app.morphe.patcher.util.proxy.mutableTypes.MutableMethod.Companion.toMutable
@@ -38,14 +39,20 @@ import com.android.tools.smali.dexlib2.builder.MutableMethodImplementation
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.RegisterRangeInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.reference.FieldReference
+import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import com.android.tools.smali.dexlib2.immutable.ImmutableField
 import com.android.tools.smali.dexlib2.immutable.ImmutableMethod
 import java.util.logging.Logger
 
 private const val EXTENSION_CLASS =
     "Lapp/morphe/extension/youtube/patches/captions/NativeCaptionFormatting;"
+private const val EXTENSION_VIEWPORT_CLASS =
+    "Lapp/morphe/extension/youtube/patches/captions/CaptionViewportPatch;"
+private const val EXTENSION_ALTERNATE_VIEWPORT_INTERFACE =
+    $$"Lapp/morphe/extension/youtube/patches/captions/CaptionPosition$AlternateViewport;"
 private const val EXTENSION_CUE_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/captions/NativeCaptionFormatting$Cue;"
 private const val EXTENSION_STYLE_INTERFACE =
@@ -167,6 +174,11 @@ internal fun installNativeCaptionFormatting() {
         addPatchInterface(EXTENSION_WINDOW_INTERFACE, "patch_getStyledCue", setter.instructionMatches[0].fieldReference)
         addPatchInterface(EXTENSION_WINDOW_INTERFACE, "patch_getUserLineColor", userLineColorField)
     }
+    mutableClassDefBy(SUBTITLE_WINDOW_VIEW_CLASS).addPatchInterface(
+        $$"Lapp/morphe/extension/youtube/patches/captions/CaptionViewportPatch$PublisherFontWindow;",
+        "patch_setPublisherFont",
+        CaptionWindowFontSizeFingerprint.method
+    )
     hookWindowDrawing(setter.method, setter.instructionMatches[5], setter.instructionMatches[6])
 
     // Alternate caption window, a subclass that stores its own cue and user background.
@@ -219,7 +231,8 @@ internal fun installNativeCaptionFormatting() {
         """
     )
 
-    getAlternateCaptionWindowMeasureFingerprint(alternateType, alternateUserColorField).let {
+    val alternateMeasure = getAlternateCaptionWindowMeasureFingerprint(alternateType, alternateUserColorField)
+    alternateMeasure.let {
         val read = it.instructionMatches.first()
         val registers = read.getInstruction<TwoRegisterInstruction>()
 
@@ -249,7 +262,7 @@ internal fun installNativeCaptionFormatting() {
         )
     }
 
-    hookAlternatePublisherPlacement(cueType, settingsField)
+    hookAlternatePublisherPlacement(cueType, settingsField, alternateMeasure.method)
 
     setExtensionIsPatchIncluded(EXTENSION_APPEARANCE_STYLE_CLASS)
 }
@@ -730,10 +743,11 @@ private fun hookWindowDrawing(
     )
 }
 
-private fun hookAlternatePublisherPlacement(cueType: String, settingsField: FieldReference) {
+private fun hookAlternatePublisherPlacement(cueType: String, settingsField: FieldReference, measure: MutableMethod) {
     val placement = CaptionSettingsPlacementFingerprint.instructionMatches
     val anchorField = placement[0].fieldReference
     val horizontalField = placement[1].fieldReference
+    val verticalField = placement[2].fieldReference
     val scrollField = placement[4].fieldReference
 
     mutableClassDefBy(cueType).apply {
@@ -747,6 +761,19 @@ private fun hookAlternatePublisherPlacement(cueType: String, settingsField: Fiel
                 return v0
                 :unknown
                 const/4 v0, 0x0
+                return v0
+            """
+        )
+        addPatchInterface(
+            EXTENSION_CUE_INTERFACE,
+            "patch_getPublisherVerticalPercent",
+            """
+                iget-object v0, p0, $settingsField
+                if-eqz v0, :unknown
+                iget v0, v0, $verticalField
+                return v0
+                :unknown
+                const/4 v0, -0x1
                 return v0
             """
         )
@@ -775,6 +802,12 @@ private fun hookAlternatePublisherPlacement(cueType: String, settingsField: Fiel
     val cuesField = layout.instructionMatches[0].fieldReference
     val windowsField = layout.instructionMatches[2].fieldReference
 
+    installAlternatePublisherMeasurement(layout.classDef.type, measure)
+    layout.method.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
+        layout.method.addInstructionsAtControlFlowLabel(index,
+            "invoke-static/range { p0 .. p0 }, $EXTENSION_POSITION_CLASS->onAlternateViewportLayout(Landroid/view/ViewGroup;)V")
+    }
+
     listOf(getAlternateCaptionPresenterFingerprint(cueType).method, layout.method).forEach { method ->
         method.findInstructionIndicesReversedOrThrow(Opcode.RETURN_VOID).forEach { index ->
             method.addInstructionsAtControlFlowLabel(
@@ -788,6 +821,90 @@ private fun hookAlternatePublisherPlacement(cueType: String, settingsField: Fiel
             )
         }
     }
+}
+
+/**
+ * Enable the alternate geometry only for a recognized native reservation contract.
+ * Unknown versions retain the existing alternate layout correction.
+ */
+private fun installAlternatePublisherMeasurement(presenterType: String, measure: MutableMethod) {
+    val presenter = mutableClassDefBy(presenterType)
+    val reservations = presenter.methods.mapNotNull { method ->
+        if (method.returnType != "V" || method.parameterTypes.map(CharSequence::toString) != listOf("I", "I"))
+            return@mapNotNull null
+        val implementation = method.implementation ?: return@mapNotNull null
+        val instructions = implementation.instructions
+        if (instructions.size != 3 || instructions.last().opcode != Opcode.RETURN_VOID
+                || instructions.take(2).any { it.opcode != Opcode.IPUT }) return@mapNotNull null
+        val firstParameter = implementation.registerCount - 3
+        val stores = instructions.take(2).map { it as TwoRegisterInstruction }
+        if (stores.any { it.registerB != firstParameter }
+                || stores.map { it.registerA }.toSet() != setOf(firstParameter + 1, firstParameter + 2))
+            return@mapNotNull null
+        stores.sortedBy { it.registerA }.map { (it as ReferenceInstruction).reference as FieldReference }
+            .takeIf { fields -> fields.all { it.definingClass == presenter.type && it.type == "I" } }
+    }.singleOrNull() ?: return
+
+    val window = mutableClassDefBy(measure.definingClass)
+    val fontSetterName = CaptionWindowFontSizeFingerprint.method.name
+    val fontSetter = window.methods.singleOrNull {
+        it.name == fontSetterName && it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf("F")
+    }
+    // A subclass override does not execute the regular setter hook.
+    fontSetter?.takeUnless { method ->
+        method.implementation?.instructions.orEmpty().any { instruction ->
+            val call = (instruction as? ReferenceInstruction)?.reference as? MethodReference
+            call?.definingClass == SUBTITLE_WINDOW_VIEW_CLASS && call.name == fontSetterName
+                    && call.parameterTypes.map(CharSequence::toString) == listOf("F") && call.returnType == "V"
+        }
+    }?.addInstructions(0, """
+        invoke-static/range { p0 .. p1 }, $EXTENSION_VIEWPORT_CLASS->alternatePublisherFontSize(Landroid/view/View;F)F
+        move-result p1
+    """)
+    val scaleSetter = presenter.methods.singleOrNull {
+        it.returnType == "V" && it.parameterTypes.map(CharSequence::toString) == listOf("F")
+                && it.accessFlags and AccessFlags.PUBLIC.value != 0
+                && it.accessFlags and AccessFlags.STATIC.value == 0
+    }
+    scaleSetter?.addInstructions(0,
+        "invoke-static/range { p0 .. p1 }, $EXTENSION_VIEWPORT_CLASS->rememberPublisherScale(Landroid/view/View;F)V")
+
+    // The alternate window owns its own sample row. Use it if the native field is unique.
+    val rowType = CaptionRowLayoutFingerprint.classDef.type
+    val sample = measure.implementation!!.instructions.mapNotNull {
+        if (it.opcode != Opcode.IGET_OBJECT) null
+        else ((it as? ReferenceInstruction)?.reference as? FieldReference)
+            ?.takeIf { field -> field.definingClass == window.type && field.type == rowType }
+    }.distinct().singleOrNull()
+    sample?.let { window.addPatchInterface(EXTENSION_ALTERNATE_WINDOW_INTERFACE, "patch_getPublisherMeasureRow", it) }
+
+    val nativeBody = measure.cloneMutable(
+        name = "patch_measureAlternatePublisherCaption",
+        accessFlags = AccessFlags.PRIVATE.value or AccessFlags.FINAL.value,
+    )
+    val wrapper = ImmutableMethod(
+        measure.definingClass, measure.name, measure.parameters, measure.returnType,
+        measure.accessFlags, measure.annotations, measure.hiddenApiRestrictions, MutableMethodImplementation(4),
+    ).toMutable().apply {
+        addInstructions(0, """
+            invoke-static { p0, p1 }, $EXTENSION_VIEWPORT_CLASS->limitAlternatePublisherWidth(Landroid/view/View;I)I
+            move-result p1
+            invoke-direct { p0, p1, p2 }, $nativeBody
+            invoke-static { p0, p1 }, $EXTENSION_VIEWPORT_CLASS->retryPublisherWidth(Landroid/view/View;I)I
+            move-result v0
+            if-eq v0, p1, :done
+            invoke-direct { p0, v0, p2 }, $nativeBody
+            :done
+            return-void
+        """)
+    }
+    window.methods.apply {
+        remove(measure)
+        add(nativeBody)
+        add(wrapper)
+    }
+    presenter.addPatchInterface(EXTENSION_ALTERNATE_VIEWPORT_INTERFACE, "patch_getCaptionLeftReservation", reservations[0])
+    presenter.addPatchInterface(EXTENSION_ALTERNATE_VIEWPORT_INTERFACE, "patch_getCaptionRightReservation", reservations[1])
 }
 
 private fun hookAlternateAlignment(windowType: String, cueField: FieldReference, settingsField: FieldReference) {

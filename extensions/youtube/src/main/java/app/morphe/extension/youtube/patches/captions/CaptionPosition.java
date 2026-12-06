@@ -15,6 +15,7 @@ import android.util.SparseArray;
 import android.view.View;
 import android.view.ViewGroup;
 
+import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 
@@ -31,6 +32,20 @@ public final class CaptionPosition {
         int patch_getCaptionSafeInset(int dimension);
 
         int patch_getCaptionSafeSize(int dimension);
+
+        default float patch_getCaptionUserScale() {
+            return Float.NaN;
+        }
+    }
+
+    /** Only installed when the alternate native reservation contract is recognized. */
+    public interface AlternateViewport {
+        int patch_getCaptionLeftReservation();
+        int patch_getCaptionRightReservation();
+    }
+
+    static boolean supportsPublisherViewport(ViewGroup parent) {
+        return parent instanceof Viewport || parent instanceof AlternateViewport;
     }
 
     private record Translation(float nativeValue, float appliedValue) {}
@@ -48,6 +63,48 @@ public final class CaptionPosition {
     private static int position() {
         return SeekBarPreference.clampToRange(CaptionViewportPatch.useBilingualAppearance()
                 ? Settings.BILINGUAL_CAPTION_POSITION : Settings.CAPTION_POSITION);
+    }
+
+    /** Authored non-default windows must not follow the Watch player's control-avoidance animation. */
+    public static boolean preservePublisherAnchor(Object cue) {
+        return CaptionViewportPatch.isRegularCaptionViewport()
+                && !CaptionTracks.dualCaptionEnabled()
+                && NativeCaptionFormatting.hasPublisherPlacement(cue)
+                && cue instanceof StableCaptionBlocks.Cue nativeCue
+                && !nativeCue.patch_hasDefaultCaptionPlacement();
+    }
+
+    /** Only explicit static horizontal publisher placement uses the Web safe area. */
+    public static boolean useWebPublisherPlacement(Object object) {
+        if (!preservePublisherAnchor(object) || !(object instanceof NativeCaptionFormatting.Cue cue)
+                || cue.patch_getPublisherHorizontalPercent() < 0) return false;
+        var style = cue.patch_getCaptionStyle();
+        var window = style == null ? null : style.patch_getPublisherWindowStyle();
+        return window == null || !window.directionalDrawing();
+    }
+
+    static int alternatePublisherWidth(ViewGroup parent, NativeCaptionFormatting.Cue cue) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.Q
+                || !(parent instanceof AlternateViewport viewport) || !useWebPublisherPlacement(cue)
+                || cue.patch_getPublisherVerticalPercent() < 0
+                || cue.patch_getPublisherVerticalPercent() > 100) return -1;
+        return CaptionViewportPolicy.alternatePublisherWebWidth(parent.getMeasuredWidth(),
+                cue.patch_getPublisherAnchor(), cue.patch_getPublisherHorizontalPercent(),
+                viewport.patch_getCaptionLeftReservation(), viewport.patch_getCaptionRightReservation());
+    }
+
+    public static boolean containsPublisherPlacement(List<?> cues) {
+        if (cues == null) return false;
+        for (Object cue : cues) if (preservePublisherAnchor(cue)) return true;
+        return false;
+    }
+
+    public static int publisherWebInset(int dimension) {
+        return CaptionViewportPolicy.publisherWebInset(dimension);
+    }
+
+    public static int publisherWebSafeSize(int dimension) {
+        return CaptionViewportPolicy.publisherWebSafeSize(dimension);
     }
 
     static boolean hasDefaultPlacement(View view) {
@@ -84,7 +141,7 @@ public final class CaptionPosition {
 
     /** Uses the active cue rather than the cue last bound to a reused window. */
     public static void applyAlternatePublisherPositions(ViewGroup parent, SparseArray<?> cues, SparseArray<?> windows) {
-        int width = parent.getWidth();
+        int width = parent.getWidth(), height = parent.getHeight();
         if (width <= 0) return;
 
         for (int i = 0; i < cues.size(); i++) {
@@ -94,10 +151,26 @@ public final class CaptionPosition {
                     || window.isLayoutRequested()) continue;
 
             int current = window.getLeft();
-            int left = CaptionViewportPolicy.publisherWindowLeft(width, window.getWidth(),
-                    cue.patch_getPublisherAnchor(), cue.patch_getPublisherHorizontalPercent(), current);
+            int anchor = cue.patch_getPublisherAnchor();
+            boolean web = alternatePublisherWidth(parent, cue)
+                    > window.getPaddingLeft() + window.getPaddingRight();
+            int left = web
+                    ? CaptionViewportPolicy.publisherWebPosition(width, window.getWidth(), anchor & 7,
+                            cue.patch_getPublisherHorizontalPercent(), current)
+                    : CaptionViewportPolicy.publisherWindowLeft(width, window.getWidth(), anchor,
+                            cue.patch_getPublisherHorizontalPercent(), current);
             if (left != current) window.offsetLeftAndRight(left - current);
+            if (web) {
+                int top = window.getTop();
+                int target = CaptionViewportPolicy.publisherWebPosition(height, window.getHeight(),
+                        (anchor >> 3) & 7, cue.patch_getPublisherVerticalPercent(), top);
+                if (target != top) window.offsetTopAndBottom(target - top);
+            }
         }
+    }
+
+    public static void onAlternateViewportLayout(ViewGroup parent) {
+        if (parent instanceof AlternateViewport) CaptionViewportPatch.onViewportLayout(parent);
     }
 
     static void alignHorizontally(ViewGroup parent) {

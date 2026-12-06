@@ -52,9 +52,21 @@ class CaptionViewportPatchTest {
                     val nativeMeasurements = retry.implementation!!.instructions.mapNotNull {
                         (it as? ReferenceInstruction)?.reference as? MethodReference
                     }.filter { it.name == "patch_measureNativeCaption" }
-                    assertEquals(2, nativeMeasurements.size)
-                    assertEquals(nativeMeasurements.first(), nativeMeasurements.last())
+                    assertEquals(3, nativeMeasurements.size)
+                    assertTrue(nativeMeasurements.all { it == nativeMeasurements.first() })
+                    assertEquals(1, retry.implementation!!.instructions.count {
+                        val call = (it as? ReferenceInstruction)?.reference as? MethodReference
+                        call?.name == "retryPublisherWidth" && call.definingClass == "${extension}CaptionViewportPatch;"
+                    })
                     assertEquals(listOf("I", "I"), nativeMeasurements.first().parameterTypes.map(CharSequence::toString))
+                    val nativePlacement = Fingerprint(filters = listOf(methodCall(
+                        name = "useWebPublisherPlacement", definingClass = "${extension}CaptionPosition;",
+                    ))).matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }.single().method
+                    val positionCalls = nativePlacement.implementation!!.instructions.mapNotNull {
+                        (it as? ReferenceInstruction)?.reference as? MethodReference
+                    }.filter { it.definingClass == "${extension}CaptionPosition;" }
+                    assertEquals(2, positionCalls.count { it.name == "publisherWebInset" })
+                    assertEquals(2, positionCalls.count { it.name == "publisherWebSafeSize" })
                     val replacement = Fingerprint(
                         definingClass = "${extension}StableCaptionBlocks;",
                         name = "replace",
@@ -65,6 +77,21 @@ class CaptionViewportPatchTest {
                             "Landroid/text/SpannableStringBuilder;", "Ljava/lang/CharSequence;",
                         )
                     }, "Translated text replacement must work on Android 13")
+                }
+                val preserveAnchor = Fingerprint(filters = listOf(methodCall(
+                    name = "preservePublisherAnchor", definingClass = "${extension}CaptionPosition;",
+                ))).matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
+                assertTrue(preserveAnchor.size <= 1, "Only the Watch placement override may be changed")
+                if (packageMetadata.versionName == "21.30.216") {
+                    assertEquals(1, preserveAnchor.size, "Watch presenter must retain authored placement")
+                    val method = preserveAnchor.single().method
+                    val instructions = method.implementation!!.instructions
+                    assertEquals(Opcode.INVOKE_SUPER_RANGE, instructions[3].opcode)
+                    val target = (instructions[3] as ReferenceInstruction).reference as MethodReference
+                    assertEquals(method.name, target.name)
+                    assertEquals(method.parameterTypes.map(CharSequence::toString),
+                        target.parameterTypes.map(CharSequence::toString))
+                    assertEquals(Opcode.RETURN_VOID, instructions[4].opcode)
                 }
                 val menuInstalled = Fingerprint(
                     definingClass = "${extension}CaptionMenu;", name = "menuPresentationPatched",

@@ -24,8 +24,13 @@ public class NativeCaptionFormattingTest {
 
     private record NativeCue(Style patch_getCaptionStyle, CharSequence patch_getOriginalCaptionVisible,
                              CharSequence patch_getOriginalCaptionFull, int rowAnchor,
-                             boolean scrolling) implements Cue, StableCaptionBlocks.Cue {
+                             boolean scrolling, int publisherHorizontalPercent) implements Cue, StableCaptionBlocks.Cue {
+        NativeCue(Style style, CharSequence visible, CharSequence full, int rowAnchor, boolean scrolling) {
+            this(style, visible, full, rowAnchor, scrolling, -1);
+        }
         NativeCue(Style style, CharSequence visible, CharSequence full) { this(style, visible, full, 2, false); }
+        @Override public boolean patch_hasPublisherPlacement() { return publisherHorizontalPercent >= 0; }
+        @Override public int patch_getPublisherHorizontalPercent() { return publisherHorizontalPercent; }
         NativeCue(Style style) { this(style, "", ""); }
         @Override public boolean patch_hasSameWindowRowPlacement(Object other) {
             return other instanceof NativeCue cue && (cue.rowAnchor & 7) == (rowAnchor & 7)
@@ -229,6 +234,17 @@ public class NativeCaptionFormattingTest {
         assertFalse(canReuseCue(true, showing(right), centered));
         assertFalse(canReuseCue(true, showing(centered), scrolling));
         assertFalse(canReuseCue(true, showing(scrolling), centered));
+    }
+
+    @Test
+    public void authoredHorizontalAnchorChangesRebindTheNativeWidthInBothDirections() {
+        var before = new NativeCue(null, "same", "same", 34, false, 9);
+        var after = new NativeCue(null, "same", "same", 34, false, 23);
+        var same = new NativeCue(null, "same", "same", 34, false, 9);
+
+        assertFalse(canReuseCue(true, showing(before), after));
+        assertFalse(canReuseCue(true, showing(after), before));
+        assertTrue(canReuseCue(true, showing(before), same));
     }
 
     @Test

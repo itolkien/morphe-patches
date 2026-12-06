@@ -66,6 +66,7 @@ public final class NativeCaptionFormatting {
         default boolean patch_hasPublisherPlacement() { return false; }
         default int patch_getPublisherAnchor() { return 0; }
         default int patch_getPublisherHorizontalPercent() { return -1; }
+        default int patch_getPublisherVerticalPercent() { return -1; }
     }
 
     public interface Style {
@@ -83,6 +84,7 @@ public final class NativeCaptionFormatting {
 
     public interface AlternateWindow extends Window {
         int patch_resolvedLineBackground();
+        default Object patch_getPublisherMeasureRow() { return null; }
     }
 
     public interface Pen {
@@ -159,6 +161,11 @@ public final class NativeCaptionFormatting {
         Object previousCue = window.patch_getStyledCue();
         if (previousCue == nextCue) return true;
         if (hasPublisherPlacement(previousCue) != hasPublisherPlacement(nextCue)) return false;
+        // The Web width constraint follows ah, so the bound window must not keep an older ah.
+        if (previousCue instanceof Cue previous && nextCue instanceof Cue next
+                && next.patch_hasPublisherPlacement()
+                && previous.patch_getPublisherHorizontalPercent() != next.patch_getPublisherHorizontalPercent()) return false;
+
         // The presenter uses the new cue for outer positioning, but the bound window
         // still reads its own cue for horizontal row alignment and scrolling.
         if (nextCue instanceof Cue next && !next.patch_hasSameWindowRowPlacement(previousCue)) return false;
