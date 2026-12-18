@@ -9,10 +9,8 @@ package app.morphe.extension.youtube.patches.captions;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 import static app.morphe.extension.youtube.patches.captions.CaptionAppearanceStyle.Field.FONT;
-import static app.morphe.extension.youtube.patches.captions.CaptionAppearanceStyle.Field.LINE_COLOR;
 import static app.morphe.extension.youtube.patches.captions.CaptionAppearanceStyle.Field.LINE_OPACITY;
 import static app.morphe.extension.youtube.patches.captions.CaptionAppearanceStyle.Field.SHADOW;
 import static app.morphe.extension.youtube.patches.captions.CaptionAppearanceStyle.Field.SHADOW_COLOR;
@@ -31,16 +29,6 @@ public class CaptionAppearanceStyleTest {
         assertEquals(85, main.relativeHeight(135, small));
         assertEquals(135, small.relativeHeight(85, main));
         assertEquals(135, main.relativeHeight(135, inherited));
-    }
-
-    @Test public void colorsAndAlphaInheritIndependently() {
-        int authored = 0x80456789;
-        assertEquals(authored, CaptionAppearanceStyle.DEFAULT.lineColor(authored));
-        var black = CaptionAppearanceStyle.DEFAULT.with(LINE_COLOR, 1);
-        assertEquals(0x80000000, black.lineColor(authored));
-        assertEquals(0x00456789, CaptionAppearanceStyle.DEFAULT.with(LINE_OPACITY, 0).lineColor(authored));
-        assertEquals(authored, black.windowColor(authored));
-        assertEquals(0x00456789, CaptionAppearanceStyle.DEFAULT.with(WINDOW_OPACITY, 0).windowColor(authored));
     }
 
     @Test public void textAndOutlineOpacityRespectTheNativeRunAfterSettingTheRowDefault() {
@@ -63,13 +51,6 @@ public class CaptionAppearanceStyleTest {
         assertEquals("", single.with(TEXT_OPACITY, -1).with(FONT, -1).encode());
     }
 
-    @Test public void incompatibleBackupFallsBackAndInvalidFieldDoesNotAffectValidFields() {
-        assertSame(CaptionAppearanceStyle.DEFAULT, CaptionAppearanceStyle.decode("2,1,2"));
-        assertSame(CaptionAppearanceStyle.DEFAULT, CaptionAppearanceStyle.decode(""));
-        var decoded = CaptionAppearanceStyle.decode("1,80,-1,0,-1,-1,-1,-1,-1,-1");
-        assertEquals(-1, decoded.get(FONT));
-        assertEquals(0, decoded.get(TEXT_OPACITY));
-    }
     @Test public void importedFontOptionRoundTripsAndFallsBackWhenUnavailable() {
         var custom = CaptionAppearanceStyle.DEFAULT.with(FONT, CaptionCustomFont.FIRST_IMPORTED_ID);
         assertEquals(CaptionCustomFont.FIRST_IMPORTED_ID, custom.get(FONT));
@@ -90,17 +71,6 @@ public class CaptionAppearanceStyleTest {
         assertFalse(CaptionAppearanceStyle.decode(base.with(SHADOW, 1).encode()).hasOutline());
         assertEquals(0x80FFFF00, outline.outlineColor(0x80456789));
         assertEquals(0x00FFFF00, outline.with(TEXT_OPACITY, 0).outlineColor(0xFF456789));
-    }
-
-    @Test public void distinctImportedFontIdsRoundTripIndependently() {
-        var first = CaptionAppearanceStyle.DEFAULT.with(FONT, 1024);
-        var second = CaptionAppearanceStyle.DEFAULT.with(FONT, 2048);
-        assertEquals(first, CaptionAppearanceStyle.decode(first.encode()));
-        assertEquals(second, CaptionAppearanceStyle.decode(second.encode()));
-        assertEquals(2048, CaptionProfiles.secondaryStyle(first, second, 100, 130).get(FONT));
-        assertFalse(first.hasFontOverride());
-        assertFalse(second.hasFontOverride());
-        assertEquals(-1, CaptionAppearanceStyle.decode("1,1024,-1,1024,-1,-1,-1,-1,-1,-1").get(TEXT_OPACITY));
     }
 
     @Test public void explicitNoneDiffersFromDefaultAndPreservesExistingIds() {

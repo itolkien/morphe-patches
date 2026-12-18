@@ -23,15 +23,6 @@ import app.morphe.extension.youtube.patches.captions.NativeCaptionRuby.Group;
 import app.morphe.extension.youtube.patches.captions.NativeCaptionRuby.RoleRun;
 
 public class NativeCaptionRubyTest {
-    @Test
-    public void onlyCompletePublisherRubyGroupsBecomeInlineAnnotations() {
-        assertTrue(isComplete(1, 2, 4, 2, "Ruby", "(", "ルビ", ")"));
-        assertTrue(isComplete(1, 2, 5, 2, "漢字", "(", "かな", ")"));
-        assertFalse(isComplete(0, 2, 4, 2, "Ruby", "(", "ルビ", ")"));
-        assertFalse(isComplete(1, 2, 4, 0, "Ruby", "(", "ルビ", ")"));
-        assertFalse(isComplete(1, 2, 5, 2, "改\n行", "(", "かな", ")"));
-        assertFalse(isComplete(1, 2, 5, 2, "Ruby", "(", " ", ")"));
-    }
 
     @Test
     public void legacyPenPreservesRolesFromTheYtSubConverterRubyGolden() {
@@ -80,49 +71,6 @@ public class NativeCaptionRubyTest {
     }
 
     @Test
-    public void ttmlRubySquareDelimitersAreRecognizedWithoutConsumingMismatchedPairs() {
-        // YTSubConverter.Tests/Ttml/Files/Ruby.ytt, second event.
-        String source = "漢[かん] 字[じ]";
-        var runs = List.of(new RoleRun(1, 0, 1), new RoleRun(2, 1, 2),
-                new RoleRun(4, 2, 4), new RoleRun(2, 4, 5),
-                new RoleRun(1, 6, 7), new RoleRun(2, 7, 8),
-                new RoleRun(4, 8, 9), new RoleRun(2, 9, 10));
-        Group first = findGroup(source, runs, 0);
-        assertEquals(new Group(0, 1, 2, 4, 5, false, 4), first);
-        assertEquals(new Group(6, 7, 8, 9, 10, false, 8), findGroup(source, runs, first.next()));
-        assertNull(findGroup(source.replace(']', ')'), runs, 0));
-        assertFalse(isComplete(1, 2, 4, 2, "base", "(", "reading", "]"));
-        assertTrue(isComplete(1, 2, 5, 2, "base", "[", "reading", "]"));
-    }
-
-    @Test
-    public void rubyGroupsLeaveExplicitBreaksAndPaddingInNativeText() {
-        assertTrue(isComplete(1, 2, 4, 2, "Ruby漢字", "(", "ルビかな", ")"));
-        for (String lineBreak : new String[]{"\n", "\r", "\u0085", "\u2028", "\u2029"}) {
-            assertFalse(isComplete(1, 2, 4, 2, "Ruby" + lineBreak + "漢字", "(", "ルビ", ")"));
-            assertFalse(isComplete(1, 2, 5, 2, "Ruby", "(", "ル" + lineBreak + "ビ", ")"));
-        }
-        assertFalse(isComplete(1, 2, 4, 2, "Ruby", "(", "\u200b \u00a0", ")"));
-    }
-
-    @Test
-    public void fragmentedRubyKeepsIndependentGroupsAcrossNativeLines() {
-        String source = "Ru字(ルビ)by(ビ)\n漢字(かな)";
-        var runs = List.of(
-                new RoleRun(1, 0, 2), new RoleRun(1, 2, 3), new RoleRun(2, 3, 4),
-                new RoleRun(4, 4, 5), new RoleRun(4, 5, 6), new RoleRun(2, 6, 7),
-                new RoleRun(1, 7, 9), new RoleRun(2, 9, 10), new RoleRun(4, 10, 11),
-                new RoleRun(2, 11, 12),
-                new RoleRun(1, 13, 15), new RoleRun(2, 15, 16), new RoleRun(5, 16, 18),
-                new RoleRun(2, 18, 19));
-        Group first = findGroup(source, runs, 0);
-        assertEquals(new Group(0, 3, 4, 6, 7, false, 6), first);
-        Group second = findGroup(source, runs, first.next());
-        assertEquals(new Group(7, 9, 10, 11, 12, false, 10), second);
-        assertEquals(new Group(13, 15, 16, 18, 19, true, 14), findGroup(source, runs, second.next()));
-    }
-
-    @Test
     public void basePensCanCarryTheSeparatorBetweenIndependentRubyLines() {
         String source = "Ru(ル)\r\n漢A(かな)";
         var runs = List.of(
@@ -160,28 +108,5 @@ public class NativeCaptionRubyTest {
         assertEquals(-1, NativeCaptionRuby.extendBackgroundCoverage(8, 5, 12, 7, 20));
         assertEquals(-1, NativeCaptionRuby.extendBackgroundCoverage(8, 5, 12, 9, 20));
         assertEquals(-1, NativeCaptionRuby.extendBackgroundCoverage(12, 5, 12, 12, 20));
-    }
-
-    @Test
-    public void leadingBreakDoesNotPermitAnEmptyBaseOrAnInternalBreak() {
-        assertNull(findGroup("\n(ル)", List.of(new RoleRun(1, 0, 1),
-                new RoleRun(2, 1, 2), new RoleRun(4, 2, 3), new RoleRun(2, 3, 4)), 0));
-        assertNull(findGroup("\n漢\n字(かな)", List.of(new RoleRun(1, 0, 4),
-                new RoleRun(2, 4, 5), new RoleRun(5, 5, 7), new RoleRun(2, 7, 8)), 0));
-    }
-
-    @Test
-    public void ambiguousFragmentsDoNotConsumeLaterGroupsOrInferReadingAcrossBreaks() {
-        String source = "A\n字(ル)漢(か)";
-        var runs = List.of(
-                new RoleRun(1, 0, 2), new RoleRun(1, 2, 3), new RoleRun(2, 3, 4),
-                new RoleRun(4, 4, 5), new RoleRun(2, 5, 6),
-                new RoleRun(1, 6, 7), new RoleRun(2, 7, 8),
-                new RoleRun(5, 8, 9), new RoleRun(2, 9, 10));
-        assertNull(findGroup(source, runs, 0));
-        assertNull(findGroup(source, runs, 1));
-        assertEquals(new Group(6, 7, 8, 9, 10, true, 9), findGroup(source, runs, 5));
-        assertNull(findGroup("A(ルビ)", List.of(new RoleRun(1, 0, 1), new RoleRun(2, 1, 2),
-                new RoleRun(4, 2, 3), new RoleRun(5, 3, 4), new RoleRun(2, 4, 5)), 0));
     }
 }

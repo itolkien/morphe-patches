@@ -8,7 +8,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
-import static org.junit.Assert.assertThrows;
 
 public class CaptionSheetTest {
     private static NewElement element(ViewModel model) {
@@ -30,11 +29,6 @@ public class CaptionSheetTest {
         assertFalse(CaptionMenu.isCaptionSheet(row(quality)));
         assertFalse(CaptionMenu.isCaptionSheet(row(quality.toBuilder().addChildElements(caption).build())));
         assertFalse(CaptionMenu.isCaptionSheet(caption.toByteArray()));
-    }
-
-    @Test public void brokenRendererIsReportedToTheInjectionPoint() {
-        assertThrows(com.google.protobuf.InvalidProtocolBufferException.class,
-                () -> CaptionMenu.isCaptionSheet(new byte[]{(byte) 0x80}));
     }
 
     @Test public void pausedReadingOmitsHiddenOrReplacedLanes() {

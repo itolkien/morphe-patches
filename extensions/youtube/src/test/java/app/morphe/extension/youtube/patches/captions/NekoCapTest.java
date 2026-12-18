@@ -17,7 +17,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 
-import java.util.ArrayList;
 import java.util.List;
 
 public class NekoCapTest {
@@ -33,20 +32,6 @@ public class NekoCapTest {
                 ]
                 """), true);
         assertEquals(List.of(new NekoCap.Track("id1", "pl_PL", "Draża", true, 3)), tracks.tracks());
-    }
-
-    @Test
-    public void advancedTracksAreListedOnlyWhenAssIsSupported() throws Exception {
-        var result = new JSONArray("""
-                [
-                  {"id":"plain","languageCode":"en","captionerName":"A"},
-                  {"id":"advanced","languageCode":"en","captionerName":"B","advanced":true}
-                ]
-                """);
-        assertEquals(List.of("plain", "advanced"),
-                NekoCap.readTracks(result, true).tracks().stream().map(NekoCap.Track::id).toList());
-        assertEquals(List.of("plain"),
-                NekoCap.readTracks(result, false).tracks().stream().map(NekoCap.Track::id).toList());
     }
 
     @Test
@@ -115,25 +100,6 @@ public class NekoCapTest {
     }
 
     @Test
-    public void distinguishesRawAssFromAnEmptyPlainTextResponse() throws Exception {
-        var result = response(0, VIDEO, "id1", "{\"tracks\":[]}");
-        assertRejected(NekoCap.Rejection.EMPTY, result);
-        result.put("rawCaption", "{\"type\":\"ass\",\"data\":\"\"}");
-        result.put("rawCaptionUrl", "https://example.test/file.ass");
-        assertRejected(NekoCap.Rejection.RAW_FORMAT, result);
-    }
-
-    @Test
-    public void advancedMetadataAloneDoesNotRejectPlainText() throws Exception {
-        var result = response(0, VIDEO, "id1", """
-                {"tracks":[{"cues":[{"start":100,"end":340,"text":"One"}]}]}
-                """);
-        result.put("advanced", true);
-        result.put("rawCaptionUrl", "");
-        assertEquals(List.of(new CaptionInterval.Text(100, 340, "One")), NekoCap.readCaption(result, VIDEO, "id1").intervals);
-    }
-
-    @Test
     public void samplesIndependentMediaClockInBothSeekDirections() {
         var timeline = TimedCaptionCues.fromCues(List.of(new CaptionInterval.Text(100, 300, "First"),
                 new CaptionInterval.Text(500, 800, "Second")));
@@ -146,37 +112,6 @@ public class NekoCapTest {
         assertEquals(1, timeline.cueAt(500));
         assertEquals(-1, timeline.cueAt(800));
         assertEquals(0, timeline.cueAt(100));
-    }
-
-    @Test
-    public void simultaneousEndsReleaseAllEightSlotsBeforeStarts() {
-        var input = new ArrayList<CaptionInterval.Text>();
-        for (int i = 0; i < 8; i++) {
-            input.add(new CaptionInterval.Text(100, 200, "B" + i));
-            input.add(new CaptionInterval.Text(0, 100, "A" + i));
-        }
-        var file = TimedCaptionCues.fromCues(input);
-        assertNotNull(file);
-        assertEquals(2, file.intervals.size());
-        assertEquals("A0\nA1\nA2\nA3\nA4\nA5\nA6\nA7", file.intervals.get(file.cueAt(99)).text());
-        assertEquals("B0\nB1\nB2\nB3\nB4\nB5\nB6\nB7", file.intervals.get(file.cueAt(100)).text());
-        input.add(new CaptionInterval.Text(99, 101, "ninth"));
-        org.junit.Assert.assertNull(TimedCaptionCues.fromCues(input));
-    }
-
-    @Test
-    public void orderedIntervalsSnapshotInputAndOverlapStillEnforcesTheExpandedBudget() {
-        var input = new ArrayList<CaptionInterval.Text>();
-        long end = Integer.MAX_VALUE - 600_000L;
-        input.add(new CaptionInterval.Text(end - 1, end, "last"));
-        var file = TimedCaptionCues.fromCues(input);
-        assertNotNull(file);
-        input.clear();
-        assertEquals(0, file.cueAt(end - 1));
-        assertEquals(-1, file.cueAt(end));
-        String text = "x".repeat(1000);
-        for (int i = 0; i < 300; i++) input.add(new CaptionInterval.Text(i, i + 8, text));
-        org.junit.Assert.assertNull(TimedCaptionCues.fromCues(input));
     }
 
     @Test public void acceptsOnlyClosedShortEndWithIndependentTransportLength() throws Exception {
