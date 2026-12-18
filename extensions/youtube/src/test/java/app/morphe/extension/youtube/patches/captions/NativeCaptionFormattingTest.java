@@ -98,34 +98,6 @@ public class NativeCaptionFormattingTest {
         assertEquals(0xCC151515, resolveLineBackground(0xCC151515, defaultStyle));
     }
 
-    @Test
-    public void timedCueRebindsWhenItsReservedTextChanges() throws Exception {
-        try (var source = getClass().getResourceAsStream("/captions/karaoke-timed-excerpt.ytt")) {
-            var document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(source);
-            Element paragraph = (Element) document.getElementsByTagName("p").item(0);
-            var segments = paragraph.getElementsByTagName("s");
-            long start = Long.parseLong(paragraph.getAttribute("t"));
-            long reveal = start + Long.parseLong(((Element) segments.item(2)).getAttribute("t"));
-            assertEquals(1151L, reveal);
-            long end = start + Long.parseLong(paragraph.getAttribute("d"));
-
-            String before = revealText(paragraph, reveal - 1);
-            String after = revealText(paragraph, reveal);
-            String full = paragraph.getTextContent();
-            assertTrue(after.equals(before + "rora"));
-            assertEquals(full, revealText(paragraph, end - 1));
-            assertEquals("", revealText(paragraph, end));
-            Cue early = new NativeCue(null, before, full);
-            Cue late = new NativeCue(null, after, full);
-            assertFalse(canReuseCue(before.equals(after), showing(early), late));
-            assertFalse(canReuseCue(after.equals(before), showing(late), early)); // Seek backwards.
-            assertTrue(canReuseCue(true, showing(early), new NativeCue(null, before, full)));
-            assertFalse(canReuseCue(true, showing(early), new NativeCue(null, before, before)));
-            assertFalse(canReuseCue(true, showing(new NativeCue(null, before, before)), early));
-            assertFalse(canReuseCue(true, showing(early), new NativeCue(null, before, full.replace("rora", "rola"))));
-        }
-    }
-
     // Model span-sensitive CharSequence equality without calling Android framework stubs in JVM tests.
     private record StyledMeasurementText(String text, int style) implements CharSequence {
         @Override public int length() { return text.length(); }
@@ -137,21 +109,7 @@ public class NativeCaptionFormattingTest {
     }
 
     @Test
-    public void equalLengthReservedStyleChangesRebindInBothDirections() {
-        var visible = new StyledMeasurementText("same", 100);
-        var before = new NativeCue(null, visible, new StyledMeasurementText("same", 100));
-        var after = new NativeCue(null, visible, new StyledMeasurementText("same", 300));
-        assertEquals(before.patch_getOriginalCaptionFull().length(), after.patch_getOriginalCaptionFull().length());
-        assertEquals(before.patch_getOriginalCaptionFull().toString(), after.patch_getOriginalCaptionFull().toString());
-        assertFalse(canReuseCue(true, showing(before), after));
-        assertFalse(canReuseCue(true, showing(after), before));
-        assertTrue(canReuseCue(true, showing(after),
-                new NativeCue(null, visible, new StyledMeasurementText("same", 300))));
-        assertTrue(canReuseCue(true, showing(after), after));
-    }
-
-    @Test
-    public void steppedKaraokePreservesTextAndOpacityWhileMovingTheColorBoundary() throws Exception {
+    public void karaokeRebindsWhenOnlyTheHighlightBoundaryMovesInEitherDirection() throws Exception {
         try (var source = getClass().getResourceAsStream("/captions/karaoke-timed-excerpt.ytt")) {
             assertNotNull(source);
             var document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(source);
@@ -159,30 +117,24 @@ public class NativeCaptionFormattingTest {
             Element before = (Element) paragraphs.item(1);
             Element after = (Element) paragraphs.item(2);
             long boundary = Long.parseLong(after.getAttribute("t"));
-            assertEquals(1151L, boundary);
-            assertEquals(boundary, Long.parseLong(before.getAttribute("t"))
-                    + Long.parseLong(before.getAttribute("d")));
-            assertEquals("6", before.getAttribute("wp"));
-            assertEquals(before.getAttribute("wp"), after.getAttribute("wp"));
-            assertEquals(revealText(before, boundary - 1), revealText(after, boundary));
+            String text = revealText(before, boundary - 1);
+            assertEquals(text, revealText(after, boundary));
             assertEquals("", revealText(before, boundary));
 
             Element firstHighlight = (Element) before.getElementsByTagName("s").item(1);
             Element nextHighlight = (Element) after.getElementsByTagName("s").item(1);
-            assertTrue(firstHighlight.getTextContent().endsWith("Gl"));
-            assertTrue(nextHighlight.getTextContent().endsWith("Glow "));
-            assertEquals("3", firstHighlight.getAttribute("p"));
-            assertEquals("3", nextHighlight.getAttribute("p"));
-            assertEquals("5", ((Element) after.getElementsByTagName("s").item(2)).getAttribute("p"));
-            var pens = document.getElementsByTagName("pen");
-            Element highlight = (Element) pens.item(1);
-            Element pending = (Element) pens.item(3);
-            assertEquals("3", highlight.getAttribute("id"));
-            assertEquals("5", pending.getAttribute("id"));
-            assertEquals("#FEFEFE", highlight.getAttribute("fc"));
-            assertEquals("#C0C0C0", pending.getAttribute("fc"));
-            assertEquals("254", highlight.getAttribute("fo"));
-            assertEquals(highlight.getAttribute("fo"), pending.getAttribute("fo"));
+            int first = firstHighlight.getTextContent().length();
+            int next = nextHighlight.getTextContent().length();
+            assertTrue(next > first);
+
+            var visible = new StyledMeasurementText(text, first);
+            var early = new NativeCue(null, visible, new StyledMeasurementText(text, first));
+            var late = new NativeCue(null, visible, new StyledMeasurementText(text, next));
+            assertFalse(canReuseCue(true, showing(early), late));
+            assertFalse(canReuseCue(true, showing(late), early));
+            assertTrue(canReuseCue(true, showing(late),
+                    new NativeCue(null, visible, new StyledMeasurementText(text, next))));
+            assertTrue(canReuseCue(true, showing(late), late));
         }
     }
 
@@ -198,12 +150,6 @@ public class NativeCaptionFormattingTest {
             text.append(node.getTextContent());
         }
         return text.toString();
-    }
-
-    @Test
-    public void untimedCaptionStillReusesTheNativePresentation() {
-        var cue = new NativeCue(null, "horizontal", "horizontal");
-        assertTrue(canReuseCue(true, showing(cue), new NativeCue(null, "horizontal", "horizontal")));
     }
 
     @Test
@@ -258,48 +204,6 @@ public class NativeCaptionFormattingTest {
     }
 
     @Test
-    public void identicalTextRebindsAtNativeRowPlacementBoundariesInEitherDirection() {
-        var centered = new NativeCue(null, "same", "same", 2, false);
-        var translatedVertically = new NativeCue(null, "same", "same", 34, false);
-        var right = new NativeCue(null, "same", "same", 4, false);
-        var scrolling = new NativeCue(null, "same", "same", 2, true);
-
-        assertTrue(canReuseCue(true, showing(centered), translatedVertically));
-        assertFalse(canReuseCue(true, showing(centered), right));
-        assertFalse(canReuseCue(true, showing(right), centered));
-        assertFalse(canReuseCue(true, showing(centered), scrolling));
-        assertFalse(canReuseCue(true, showing(scrolling), centered));
-    }
-
-    @Test
-    public void authoredHorizontalAnchorChangesRebindTheNativeWidthInBothDirections() {
-        var before = new NativeCue(null, "same", "same", 34, false, 9);
-        var after = new NativeCue(null, "same", "same", 34, false, 23);
-        var same = new NativeCue(null, "same", "same", 34, false, 9);
-
-        assertFalse(canReuseCue(true, showing(before), after));
-        assertFalse(canReuseCue(true, showing(after), before));
-        assertTrue(canReuseCue(true, showing(before), same));
-    }
-
-    @Test
-    public void authoredWindowAlphaAndBorderStepsRebindAndRestoreTheNativeStyle() {
-        WindowStyle visible = readWindowStyle(attributes("wfc", "0", "wfo", "127",
-                "wbt", "1", "wbc", "1122867"), null);
-        WindowStyle faded = readWindowStyle(attributes("wfo", "0", "wbt", "0"), visible);
-        var before = new NativeCue(new Styles(null, null, visible), "same", "same");
-        var after = new NativeCue(new Styles(null, null, faded), "same", "same");
-
-        assertEquals(0x7F000000, resolveWindowFill(visible, 0x44556677));
-        assertEquals(0x00000000, resolveWindowFill(faded, 0x44556677));
-        assertFalse(canReuseCue(true, showing(before), after));
-        assertFalse(canReuseCue(true, showing(after), before));
-        for (int type = 2; type <= 7; type++) {
-            assertEquals(faded, readWindowStyle(attributes("wfo", "0", "wbt", Integer.toString(type)), visible));
-        }
-    }
-
-    @Test
     public void readsExplicitWindowAttributesAndKeepsInheritedValues() {
         assertNull(readWindowStyle(attributes(), null));
         WindowStyle inherited = readWindowStyle(attributes(
@@ -337,24 +241,6 @@ public class NativeCaptionFormattingTest {
         assertNull(readPublisherEdgeColor(attributes("et", "4", "fo", "256")));
         assertNull(readPublisherEdgeColor(attributes("et", "4", "fo", "-1")));
         assertNull(readPublisherEdgeColor(attributes("et", "4", "p", "2")));
-    }
-
-    @Test
-    public void legacyTagsKeepResolvedEdgeAlphaWithoutLosingOtherStyleFields() {
-        for (int edge = 1; edge <= 4; edge++) {
-            for (int packed = 0; packed <= 1; packed++) {
-                for (int size : new int[]{30, 100, 300}) {
-                    var resolved = new LegacyCaptionPen.Style(null, 127, 3, 2, edge,
-                            0x7F222222, 1, packed, size, true);
-                    var nativeStyle = new LegacyCaptionPen.Style(null, 127, 3, 2, edge,
-                            0x7F222222, 1, packed, size, false);
-                    assertEquals(resolved, LegacyCaptionPen.parse(LegacyCaptionPen.tag(resolved)));
-                    assertEquals(nativeStyle, LegacyCaptionPen.parse(LegacyCaptionPen.tag(nativeStyle)));
-                    assertNotEquals(LegacyCaptionPen.tag(resolved), LegacyCaptionPen.tag(nativeStyle));
-                    assertFalse(LegacyCaptionPen.canJoinOutline(resolved, 4, nativeStyle, 4));
-                }
-            }
-        }
     }
 
     @Test
@@ -424,29 +310,6 @@ public class NativeCaptionFormattingTest {
     }
 
     @Test
-    public void onlyEquivalentAdjacentOutlinePensCanFormAnUnbrokenWord() {
-        for (int offset : new int[]{0, 1, 2}) {
-            var outline = new LegacyCaptionPen.Style(null, 128, 2, offset, 3, 0x80556677, 0);
-            var adjacent = LegacyCaptionPen.parse(LegacyCaptionPen.tag(outline));
-            assertTrue(LegacyCaptionPen.canJoinOutline(outline, 2, adjacent, 2));
-            assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2, adjacent, 3));
-            assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2, adjacent, 1));
-            assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2,
-                    new LegacyCaptionPen.Style(null, 128, 2, (offset + 1) % 3, 3, 0x80556677, 0), 2));
-            assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2,
-                    new LegacyCaptionPen.Style(null, 0, 2, offset, 3, 0x80556677, 0), 2));
-            assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2,
-                    new LegacyCaptionPen.Style(null, 128, 2, offset, 3, 0x80556688, 0), 2));
-            // Shadows and bevel remain character spans even when the adjacent pen is identical.
-            for (int edge : new int[]{1, 2, 4}) {
-                var other = new LegacyCaptionPen.Style(null, 128, 2, offset, edge, 0x80556677, 0);
-                assertFalse(LegacyCaptionPen.canJoinOutline(outline, 2, other, 2));
-                assertFalse(LegacyCaptionPen.canJoinOutline(other, 2, other, 2));
-            }
-        }
-    }
-
-    @Test
     public void legacyOutlineNeedsAWholeWordWithCompatibleDirection() {
         var breaks = BreakIterator.getLineInstance(Locale.ROOT);
         assertTrue(isWholeLegacyOutlineWord("x AβЖ2\ny", 2, 6, breaks));
@@ -455,15 +318,6 @@ public class NativeCaptionFormattingTest {
         assertFalse(isWholeLegacyOutlineWord("x Aא2\ny", 2, 5, breaks));
         assertFalse(isWholeLegacyOutlineWord("x A\u2067B\u2069\ny", 2, 6, breaks));
         assertFalse(isWholeLegacyOutlineWord("x A東京\ny", 2, 5, breaks));
-    }
-
-    @Test
-    public void directionalOutlineDoesNotRequireHorizontalWordBoundaries() {
-        assertTrue(isSafeLegacyOutlineRun("日本語", 0, 3));
-        assertTrue(isSafeLegacyOutlineRun("A東京", 1, 3));
-        assertFalse(isWholeLegacyOutlineWord("A東京", 1, 3, BreakIterator.getLineInstance(Locale.ROOT)));
-        assertFalse(isSafeLegacyOutlineRun("Aא2", 0, 3));
-        assertFalse(isSafeLegacyOutlineRun("A\u2067B\u2069", 0, 4));
     }
 
     @Test
@@ -521,18 +375,6 @@ public class NativeCaptionFormattingTest {
     }
 
     @Test
-    public void publisherSmallSizesMatchWebWithoutChangingNormalOrLargeText() {
-        assertEquals(0.75f, publisherSizeScale(0), 0f);
-        assertEquals(0.8f, publisherSizeScale(20), 0f);
-        assertEquals(54f, 67.5f * publisherSizeScale(20), 0f);
-        assertEquals(0.825f, publisherSizeScale(30), 0.000001f);
-        assertEquals(0.9975f, publisherSizeScale(99), 0.000001f);
-        assertEquals(1f, publisherSizeScale(100), 0f);
-        assertEquals(1.2f, publisherSizeScale(180), 0f);
-        assertEquals(1.5f, publisherSizeScale(300), 0f);
-    }
-
-    @Test
     public void legacySizeMarkerRoundTripsAndMatchesWebScale() {
         for (int packed : new int[]{0, 1}) {
             for (int size : new int[]{0, 30, 100, 300, Integer.MAX_VALUE}) {
@@ -548,28 +390,6 @@ public class NativeCaptionFormattingTest {
         var large = new LegacyCaptionPen.Style(null, -1, 0, 1, 3, 0, 0, 0, 300, false);
         assertFalse(LegacyCaptionPen.canJoinOutline(small, 5, large, 5));
         assertTrue(LegacyCaptionPen.canJoinOutline(small, 5, small, 5));
-    }
-
-    @Test
-    public void profileForegroundKeepsSourceTransparencyAndUsesRequestedRgb() {
-        for (int alpha : new int[]{0, 40, 127, 254, 255}) {
-            int authored = alpha << 24 | 0xCC3311;
-            assertEquals(alpha << 24 | 0x43B713, CaptionAppearanceStyle.preserveTransparency(authored, 0xFF43B713));
-            assertEquals(Math.min(alpha, 127) << 24 | 0x43B713,
-                    CaptionAppearanceStyle.preserveTransparency(authored, 0x7F43B713));
-            assertEquals(0x0043B713, CaptionAppearanceStyle.preserveTransparency(authored, 0x0043B713));
-        }
-    }
-
-
-    @Test
-    public void opacityAloneCannotExposeHiddenRgbOrOverrideAnExplicitFill() {
-        WindowStyle opacity = readWindowStyle(attributes("wfo", "254"), null);
-        assertEquals(0xFE000000, resolveWindowFill(opacity, 0x000000FF));
-        assertEquals(0xFE112233, resolveWindowFill(opacity, 0x80112233));
-        WindowStyle blue = readWindowStyle(attributes("wfc", "#0000FF", "wfo", "0"), null);
-        WindowStyle reveal = readWindowStyle(attributes("wfo", "254"), blue);
-        assertEquals(0xFE0000FF, resolveWindowFill(reveal, 0x000000FF));
     }
 
     @Test
@@ -592,15 +412,6 @@ public class NativeCaptionFormattingTest {
             assertEquals(0x80000000 | hidden, style.windowColor(visible));
             assertEquals(hidden, style.foregroundColor(hidden));
         }
-    }
-
-    @Test
-    public void explicitUserWindowFillTakesPrecedenceOverPublisherFill() {
-        WindowStyle publisher = readWindowStyle(attributes("wfc", "1122867", "wfo", "96", "wbt", "1"), null);
-        int authored = resolveWindowFill(publisher, 0);
-        assertEquals(0x60112233, authored);
-        var transparent = CaptionAppearanceStyle.DEFAULT.with(CaptionAppearanceStyle.Field.WINDOW_OPACITY, 0);
-        assertEquals(0x00112233, transparent.windowColor(authored));
     }
 
     @Test

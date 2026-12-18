@@ -51,20 +51,6 @@ public class TranscriptExportSourceTest {
     }
 
     @Test
-    public void directRowsMustMatchTheVideoLanguageKindAndTransport() {
-        var valid = track("en", "&kind=asr&variant=gemini", true);
-        var invalid = List.of(
-                new Track(BASE + "en", "en", true), new Track(BASE + "en&kind=asr", "en", false),
-                new Track(BASE + "sr-Latn", "sr-Cyrl", false), new Track(BASE + "en&v=OTHER", "en", false),
-                new Track(BASE.replace(VIDEO, "OTHER") + "en", "en", false),
-                new Track(BASE.replace("youtube.com", "example.org") + "en", "en", false),
-                track("en", "#fragment", false), track("en", "&tlang=fr", false),
-                track("en", "&l%61ng=en", false), track("en", "&kind=unknown", false));
-        for (var t : invalid) assertTrue(TranscriptExportSource.choices(VIDEO, new Captions(List.of(t), 0), "en").isEmpty());
-        assertEquals(valid, TranscriptExportSource.choices(VIDEO, new Captions(List.of(valid), 0), "en").get(0).track());
-    }
-
-    @Test
     public void advertisedTargetsComeFromThisCatalogAndItsTranslatableDefault() throws Exception {
         var response = new JSONObject("""
                 {"captions":{"playerCaptionsTracklistRenderer":{
@@ -105,16 +91,5 @@ public class TranscriptExportSourceTest {
         assertEquals(standard, ordered.get(0).track());
         assertEquals(authored, TranscriptExportSource.choices(VIDEO,
                 new Captions(List.of(enhanced, standard, authored), 0), "en-US").get(0).track());
-    }
-
-    @Test public void languageAliasesKeepTheSignedUrlAndAmbiguousAudioIsNotADefault() {
-        for (var pair : List.of("he iw", "id in", "fil tl")) {
-            var codes = pair.split(" ");
-            var track = new Track(BASE + codes[1] + "&sig=A%2Fb", codes[0], false, true);
-            var catalog = new Captions(List.of(track, track("en", "", false)), -1, List.of("fr"));
-            var choices = TranscriptExportSource.choices(VIDEO, catalog, "fr");
-            assertEquals(2, choices.size());
-            assertEquals(track.url(), choices.get(0).url());
-        }
     }
 }

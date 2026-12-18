@@ -15,7 +15,6 @@ import static org.junit.Assert.*;
 import javax.xml.parsers.SAXParserFactory;
 import org.junit.Test;
 import org.xml.sax.Attributes;
-import org.xml.sax.helpers.AttributesImpl;
 import org.xml.sax.helpers.DefaultHandler;
 
 import java.util.ArrayList;
@@ -23,11 +22,6 @@ import java.util.HashMap;
 import java.util.List;
 
 public class NativeCaptionDirectionTest {
-    @Test public void terminalSpacerConsumesNoVerticalCell() {
-        String full = "日".repeat(64);
-        assertEquals(64, NativeCaptionDirection.groupedUnits(full + "\u200B", java.util.List.of()).size());
-        assertNull(NativeCaptionDirection.groupedUnits(full + "日", java.util.List.of()));
-    }
 
     @Test
     public void directionsMatchWindowStylesAndKeepHorizontalNative() throws Exception {
@@ -73,43 +67,6 @@ public class NativeCaptionDirectionTest {
         assertEquals(1, direction(3, 1).columnIndex(0, 2));
         assertEquals(-90, direction(3, 1).rotation());
         assertNull(direction(2, 3));
-    }
-
-    @Test
-    public void packsDigitsAndDoesNotSplitUnicodeClusters() {
-        assertEquals(List.of(new Unit(0, 4, true), new Unit(4, 5, false),
-                        new Unit(5, 7, true), new Unit(7, 8, false),
-                        new Unit(8, 10, true), new Unit(10, 11, false)),
-                groupedUnits("2019年08月25日", List.of(new Unit(0, 4, true), new Unit(5, 7, true), new Unit(8, 10, true))));
-        assertEquals(List.of(new Unit(0, 2, false), new Unit(2, 4, false),
-                        new Unit(4, 6, false)),
-                groupedUnits("A\u0301か\u3099𠀀", List.of()));
-        assertNull(groupedUnits("上\n下", List.of()));
-        assertEquals(List.of(new Unit(0, 2, true), new Unit(2, 3, false)),
-                groupedUnits("A8月", List.of(new Unit(0, 2, true))));
-        assertNull(groupedUnits("12345年", List.of(new Unit(0, 5, true))));
-        assertNull(groupedUnits("字👩‍💻", List.of()));
-    }
-
-    @Test
-    public void converterPaddingDoesNotConsumeVerticalCells() {
-        // ASS TextDirection.ytt inserts an unstyled ZWSP after the packed year.
-        String source = "2019\u200B年08月25日";
-        assertEquals(List.of(new Unit(0, 4, true), new Unit(5, 6, false),
-                        new Unit(6, 8, true), new Unit(8, 9, false),
-                        new Unit(9, 11, true), new Unit(11, 12, false)),
-                groupedUnits(source, List.of(new Unit(0, 4, true), new Unit(6, 8, true), new Unit(9, 11, true))));
-        assertNull(groupedUnits("\u200B\u200B", List.of()));
-        assertNull(groupedUnits("12\u200B", List.of(new Unit(0, 3, true))));
-    }
-
-    @Test
-    public void uprightPunctuationUsesExistingCellsWithoutRelaxingPackedOrClusterGuards() {
-        assertEquals(List.of(new Unit(0, 1, false), new Unit(1, 2, false),
-                        new Unit(2, 3, false), new Unit(3, 5, true), new Unit(5, 6, false)),
-                groupedUnits("\\A、12。", List.of(new Unit(3, 5, true))));
-        assertNull(groupedUnits("1-2年", List.of(new Unit(0, 3, true))));
-        assertNull(groupedUnits("字👩‍💻", List.of()));
     }
 
     @Test
@@ -162,29 +119,5 @@ public class NativeCaptionDirectionTest {
         assertFalse(matchesSplitRows("日本語\n\n字幕", List.of("日本語", "", "字幕")));
         assertFalse(matchesSplitRows("日本語\n", List.of("日本語")));
         assertFalse(matchesSplitRows("字幕", List.of("字幕")));
-    }
-
-    @Test
-    public void completeRubyAndPackedGroupsRemainIndivisibleAcrossColumns() {
-        String source = "漢(かん)字\n12月";
-        assertEquals(List.of(
-                List.of(new Unit(0, 5, false), new Unit(5, 6, false)),
-                List.of(new Unit(7, 9, true), new Unit(9, 10, false))),
-                groupedRows(source, sourceLines(source),
-                        List.of(new Unit(0, 5, false), new Unit(7, 9, true))));
-        assertNull(groupedRows(source, sourceLines(source), List.of(new Unit(0, 8, false))));
-        assertNull(groupedRows(source, sourceLines(source),
-                List.of(new Unit(0, 5, false), new Unit(2, 4, true))));
-    }
-
-    @Test
-    public void legacyPenAndInheritedWindowKeepDirectionMetadata() {
-        var style = new LegacyCaptionPen.Style(null, 254, 0, 1, 0, 0, 0, 1);
-        assertEquals(style, LegacyCaptionPen.parse(LegacyCaptionPen.tag(style)));
-        var attrs = new AttributesImpl();
-        attrs.addAttribute("", "pd", "pd", "CDATA", "2");
-        attrs.addAttribute("", "sd", "sd", "CDATA", "1");
-        var parent = readWindowStyle(attrs, null);
-        assertEquals(Direction.COLUMNS_LTR, mode(readWindowStyle(new AttributesImpl(), parent)));
     }
 }

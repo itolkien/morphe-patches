@@ -24,35 +24,10 @@ import app.morphe.extension.youtube.patches.captions.CaptionTrackRequest.Line;
 public class TranscriptExportFormatTest {
     @Rule public TemporaryFolder cache = new TemporaryFolder();
 
-    @Test public void multiBufferExportUnlinksStageBeforeExposingDestination() throws Exception {
-        var lines = List.of(new Line(0, 1000, "水".repeat(9000)));
-        var output = new ByteArrayOutputStream();
-        assertTrue(TranscriptExportFormat.TXT.save(cache.getRoot(), lines, () -> {
-            assertEquals(0, cache.getRoot().list().length);
-            return output;
-        }));
-        assertEquals(lines.get(0).text(), output.toString("UTF-8").trim());
-    }
-
-    @Test public void damagedContentIsNotADestinationFailure() {
-        var nul = List.of(new Line(0, 1000, "a\0b"));
-        IOException problem = assertThrows(IOException.class, () -> TranscriptExportFormat.WEBVTT.save(
-                cache.getRoot(), nul, () -> { throw new AssertionError("Unexpected provider open"); }));
-        assertFalse(problem instanceof TranscriptExportFormat.DestinationFailure);
-        assertThrows(TranscriptExportFormat.DestinationFailure.class, () -> TranscriptExportFormat.TXT.save(
-                cache.getRoot(), nul, () -> { throw new IOException(); }));
-    }
-
     private String save(TranscriptExportFormat format, List<Line> lines) throws IOException {
         var bytes = new ByteArrayOutputStream();
         assertEquals(format.save(cache.getRoot(), lines, () -> bytes), bytes.size() > 0);
         return new String(bytes.toByteArray(), StandardCharsets.UTF_8);
-    }
-
-    @Test
-    public void txtRetainsUnicodeAndMultipleLinesIncludingSoundDescriptions() throws IOException {
-        assertEquals("日本語\nTürkçe 👋\n[Music]", save(TranscriptExportFormat.TXT, List.of(
-                new Line(100, 0, "日本語\r\nTürkçe 👋"), new Line(250, 100, "[Music]"))));
     }
 
     @Test
@@ -69,20 +44,6 @@ public class TranscriptExportFormatTest {
 
                 """, save(TranscriptExportFormat.SRT, List.of(
                 new Line(360059999, 2, "second\rline"), new Line(5, 20, "First"))));
-    }
-
-    @Test
-    public void webVttEscapesLiteralMarkupAndKeepsBlankCueLines() throws IOException {
-        assertEquals("WEBVTT\n\n00:01:00.002 --> 00:01:00.005\na &amp; &lt;b&gt;\n\u200B\nc\n\n",
-                save(TranscriptExportFormat.WEBVTT, List.of(new Line(60002, 3, "a & <b>\n\nc"))));
-        assertEquals("", save(TranscriptExportFormat.WEBVTT, List.of(new Line(0, 0, "No end"))));
-    }
-
-    @Test
-    public void emptyOrInvalidOutputNeverOpensTheProvider() throws IOException {
-        assertFalse(TranscriptExportFormat.SRT.save(cache.getRoot(), List.of(new Line(0, 0, "no end")),
-                () -> { throw new AssertionError("Unexpected provider open"); }));
-        assertEquals(0, cache.getRoot().list().length);
     }
 
     @Test

@@ -22,21 +22,9 @@ public class CaptionsInPipPatchTest {
     @Test
     public void hidesCaptionsInPipOnlyWhenSettingIsOff() {
         assertTrue(CaptionsInPipPatch.shouldHideInPip(CAPTIONS, true, false));
-    }
-
-    @Test
-    public void keepsCaptionsInPipWhenSettingIsOn() {
         assertFalse(CaptionsInPipPatch.shouldHideInPip(CAPTIONS, true, true));
-    }
-
-    @Test
-    public void keepsClassicCaptionsOutsidePip() {
         assertFalse(CaptionsInPipPatch.shouldHideInPip(CAPTIONS, false, false));
         assertFalse(CaptionsInPipPatch.shouldHideInPip(CAPTIONS, false, true));
-    }
-
-    @Test
-    public void keepsOtherOverlaysUntouched() {
         assertFalse(CaptionsInPipPatch.shouldHideInPip("player_overlay_other", true, false));
         assertFalse(CaptionsInPipPatch.shouldHideInPip(null, true, false));
     }

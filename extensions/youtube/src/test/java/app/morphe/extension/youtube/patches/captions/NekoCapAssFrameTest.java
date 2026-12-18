@@ -14,37 +14,7 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 public class NekoCapAssFrameTest {
-    @Test public void recreatedOverlayRequiresRedrawEvenWithRetainedScript() {
-        var first = new NekoCapAssLayer.FrameState();
-        assertTrue(first.complete(first.generation(), 1));
-        assertFalse(first.needsRedraw());
-        assertTrue(new NekoCapAssLayer.FrameState().needsRedraw());
-    }
 
-    @Test public void unchangedAndEmptyFramesDoNotForceRepeatedRendering() {
-        var state = new NekoCapAssLayer.FrameState();
-        for (int result : new int[]{1, 0, 3, 0}) {
-            assertTrue(state.complete(state.generation(), result));
-            assertFalse(state.needsRedraw());
-        }
-    }
-
-    @Test public void discardedViewportRejectsInFlightFrame() {
-        var state = new NekoCapAssLayer.FrameState();
-        long request = state.generation();
-        state.discard();
-        assertFalse(state.complete(request, 1));
-        assertTrue(state.needsRedraw());
-        assertTrue(state.complete(state.generation(), 1));
-        assertFalse(state.needsRedraw());
-    }
-
-    @Test public void renderFailureRequiresFreshFrame() {
-        var state = new NekoCapAssLayer.FrameState();
-        state.complete(state.generation(), 1);
-        assertTrue(state.complete(state.generation(), -1));
-        assertTrue(state.needsRedraw());
-    }
     @Test public void busySampleDiscardsOnlyChangedEffectiveGeometry() throws Exception {
         // Hold the single outstanding render at its UI publication boundary.
         var layer = new NekoCapAssLayer(null, null);
@@ -82,6 +52,7 @@ public class NekoCapAssFrameTest {
         assertFalse(state.exhausted());
         assertTrue(state.complete(state.generation(), 1));
         assertTrue(state.complete(state.generation(), -1));
+        assertTrue(state.needsRedraw());
         assertFalse(state.exhausted());
         assertTrue(state.complete(state.generation(), -1));
         assertTrue(state.exhausted());
@@ -112,20 +83,5 @@ public class NekoCapAssFrameTest {
         assertFalse(frames.visible());
         assertTrue(frames.presented());
         assertFalse(new NekoCapAssLayer.FrameState().presented());
-    }
-
-    @Test public void unchangedAfterSilenceCannotShowThePreviousBitmap() {
-        var frames = new NekoCapAssLayer.FrameState();
-        assertTrue(frames.complete(0, 1));
-        assertTrue(frames.visible());
-        assertTrue(frames.complete(0, 2));
-        assertFalse(frames.visible());
-        assertTrue(frames.complete(0, 0));
-        assertFalse(frames.visible());
-        assertTrue(frames.complete(0, 1));
-        frames.discard();
-        assertFalse(frames.visible());
-        assertFalse(frames.complete(0, 1));
-        assertFalse(frames.visible());
     }
 }

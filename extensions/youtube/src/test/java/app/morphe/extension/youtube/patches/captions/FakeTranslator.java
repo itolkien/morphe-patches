@@ -30,6 +30,11 @@ interface FakeTranslator extends CaptionSession.Translator {
     }
 
     static CaptionSession session(List<? extends CaptionInterval> cues, String source, String primary,
+            String secondary, FakeTranslator reply, Executor worker) {
+        return session(cues, source, primary, secondary, reply, worker, ignored -> {}, ignored -> {});
+    }
+
+    static CaptionSession session(List<? extends CaptionInterval> cues, String source, String primary,
             String secondary, FakeTranslator reply, Executor worker,
             Consumer<CaptionSession> changed, Consumer<CaptionSession> failed) {
         return session(cues, source, primary, secondary, reply, worker, changed, failed, true, true);
