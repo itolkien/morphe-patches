@@ -23,7 +23,7 @@ import java.util.List;
 
 import app.morphe.extension.youtube.patches.captions.CaptionFixtures.Track;
 
-public class CaptionAudioLanguageTest {
+public class KnownCaptionLanguagesTest {
     private static final String EXAMPLE_VIDEO = "L0ViytO-560";
 
     private record AudioModel(int itag, String tags, long modified, String track)
@@ -32,7 +32,7 @@ public class CaptionAudioLanguageTest {
     }
 
     @Test
-    public void respectsForcedCaptionsAndRememberedVisibilityOnDubChanges() {
+    public void honorsNativeForcedVisibilityAndManualCcEvenOnDubChanges() {
         assertTrue(KnownCaptionLanguages.eligible(false, false, 2, UNSET));
         assertTrue(KnownCaptionLanguages.eligible(false, false, 0, UNSET));
         assertFalse(KnownCaptionLanguages.eligible(false, false, 1, UNSET));
