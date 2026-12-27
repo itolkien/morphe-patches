@@ -24,6 +24,7 @@ import java.util.WeakHashMap;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
+import app.morphe.extension.shared.ui.AfterDetached;
 import app.morphe.extension.shared.ui.Dim;
 
 /**
@@ -33,6 +34,10 @@ import app.morphe.extension.shared.ui.Dim;
 @SuppressWarnings("unused")
 public final class DualCaptionOverlay extends ViewGroup {
     private static final Map<View, WeakReference<DualCaptionOverlay>> layers = new WeakHashMap<>();
+    private static final AfterDetached detached = view -> {
+        var layer = get(view);
+        if (layer != null) layer.describe(view, null);
+    };
 
     /** Space between the languages, as a fraction of the text size. */
     static final float LANGUAGE_MARGIN_TEXT_SIZE = .28f;
@@ -45,6 +50,7 @@ public final class DualCaptionOverlay extends ViewGroup {
     private int requestedWidth, widthCap, contentWidthLimit;
     private WeakReference<CaptionSession> session = new WeakReference<>(null);
     @Nullable private UploadedCaptionPair.Frame lanes;
+    @Nullable private String description;
 
     DualCaptionOverlay(Context context) {
         super(context);
@@ -84,6 +90,7 @@ public final class DualCaptionOverlay extends ViewGroup {
             layer = new DualCaptionOverlay(view.getContext());
             layers.put(view, new WeakReference<>(layer));
             group.getOverlay().add(layer);
+            group.addOnAttachStateChangeListener(detached);
         }
         final boolean newSession = layer.session.get() != session;
         var previous = layer.lanes;
@@ -281,7 +288,14 @@ public final class DualCaptionOverlay extends ViewGroup {
 
     static void placeInViewport(View view, CaptionViewportPolicy.Bounds area) {
         DualCaptionOverlay layer = get(view);
-        if (layer == null || !layer.active) return;
+        if (layer == null) return;
+        if (layer.active) fitInViewport(layer, view, area);
+        // ViewOverlay is outside the accessibility tree. Publish only after the final height
+        // and clipping decisions, without clearing the node on every intermediate measure.
+        layer.describe(view, layer.visibleReading(view, layer.lanes));
+    }
+
+    private static void fitInViewport(DualCaptionOverlay layer, View view, CaptionViewportPolicy.Bounds area) {
         CaptionSession owner = layer.session.get();
         var window = (StableCaptionBlocks.Window) view;
         if (!(window.patch_getCaptionCue() instanceof StableCaptionBlocks.Cue cue)
@@ -370,6 +384,12 @@ public final class DualCaptionOverlay extends ViewGroup {
 
     /** A visible upload can outlast the provider sample or have a different start. */
     record Reading(UploadedCaptionPair.Frame frame, String primary, String secondary) {
+        String description(boolean primaryBelow) {
+            if (primary.isEmpty()) return secondary;
+            if (secondary.isEmpty()) return primary;
+            return primaryBelow ? secondary + "\n" + primary : primary + "\n" + secondary;
+        }
+
         @Nullable
         static Reading visible(UploadedCaptionPair.Frame bound, UploadedCaptionPair.Frame current,
                                boolean firstVisible, boolean secondVisible) {
@@ -381,23 +401,47 @@ public final class DualCaptionOverlay extends ViewGroup {
         }
     }
 
+    private void describe(View view, @Nullable Reading reading) {
+        // Only borrow an unnamed caption window. Never clear a label the player has replaced.
+        if (view.getContentDescription() != description) {
+            description = null;
+            return;
+        }
+        if (description == null && (reading == null || view.isClickable()
+                || view.getImportantForAccessibility() != IMPORTANT_FOR_ACCESSIBILITY_AUTO)) return;
+        String text = reading == null ? null : reading.description(primaryBelow);
+        if (text != null && text.equals(description)) return;
+        view.setContentDescription(text);
+        description = text;
+        // Android promotes AUTO to YES on the first non-empty description.
+        if (text == null && view.getImportantForAccessibility() == IMPORTANT_FOR_ACCESSIBILITY_YES)
+            view.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+    }
+
+    @Nullable
+    private Reading visibleReading(View view, @Nullable UploadedCaptionPair.Frame current) {
+        if (!active || lanes == null || current == null || getVisibility() != VISIBLE
+                || CaptionPresentation.suppressed(view)
+                || view.getParent() instanceof View presenter && CaptionPresentation.suppressed(presenter)) return null;
+        var clip = getClipBounds();
+        if (clip != null && clip.isEmpty()) return null;
+        return Reading.visible(lanes, current,
+                primary.getVisibility() == VISIBLE, secondary.getVisibility() == VISIBLE);
+    }
+
     @Nullable
     static Reading reading(@Nullable CaptionTracks.NativeRequest request, CaptionSession owner, long time) {
         for (var entry : layers.entrySet()) {
             View view = entry.getKey();
             var layer = entry.getValue().get();
-            if (view == null || layer == null || !layer.active || layer.session.get() != owner
-                    || !view.isShown() || layer.getVisibility() != VISIBLE || layer.lanes == null
-                    || CaptionPresentation.suppressed(view)) continue;
+            if (view == null || layer == null || !layer.active || layer.session.get() != owner || !view.isShown()) continue;
             // A ViewOverlay need not have an ordinary chain of visible parents. Check its host above.
-            var clip = layer.getClipBounds();
-            if (clip != null && clip.isEmpty()) continue;
             var frame = CaptionPresentation.ownedFrame(view, request);
             if (frame == null) continue;
             var current = frame.lanes(time, owner.retainedAt(time));
-            if (current == null || CaptionTracks.currentTranslation(frame.state, request) != owner) continue;
-            return Reading.visible(layer.lanes, current,
-                    layer.primary.getVisibility() == VISIBLE, layer.secondary.getVisibility() == VISIBLE);
+            if (CaptionTracks.currentTranslation(frame.state, request) != owner) continue;
+            Reading visible = layer.visibleReading(view, current);
+            if (visible != null) return visible;
         }
         return null;
     }

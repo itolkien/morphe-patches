@@ -46,5 +46,11 @@ public class CaptionSheetTest {
         assertEquals("", DualCaptionOverlay.Reading.visible(bound, bound, true, false).secondary());
         assertEquals("", DualCaptionOverlay.Reading.visible(bound, changed, true, true).primary());
         assertEquals("b", DualCaptionOverlay.Reading.visible(bound, changed, true, true).secondary());
+        var rtl = new UploadedCaptionPair.Frame("مرحبا", "Hello", 10, 14);
+        var both = DualCaptionOverlay.Reading.visible(rtl, rtl, true, true);
+        assertEquals("مرحبا\nHello", both.description(false));
+        assertEquals("Hello\nمرحبا", both.description(true));
+        assertEquals("مرحبا", DualCaptionOverlay.Reading.visible(rtl, rtl, true, false).description(true));
+        assertEquals("Hello", DualCaptionOverlay.Reading.visible(rtl, rtl, false, true).description(false));
     }
 }
