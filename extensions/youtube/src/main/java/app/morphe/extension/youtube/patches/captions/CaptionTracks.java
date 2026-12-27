@@ -624,17 +624,22 @@ public final class CaptionTracks {
             target = requestedTarget(owner.catalog.manager.get(), selection.descriptor);
         }
         // The installer already validated this exact source. Only rebuild a requested
-        // native translation, outside the lock. The setter rechecks the owner on reentry.
+        // native translation, outside the lock. Recheck ownership before dispatch.
         var track = selection.nativeTrack;
+        if (track != null) PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, requestedTrack(track, target));
+    }
+
+    static PreferredCaptionLanguagePatch.CaptionTrackInterface requestedTrack(
+            PreferredCaptionLanguagePatch.CaptionTrackInterface track, @Nullable String target) {
         if (target != null && track instanceof AutoTranslateCaptionsPatch.CaptionTrackInterface original) {
             try {
                 var translated = AutoTranslateCaptionsPatch.createTranslation(original, target, Requester.getAppLocale());
-                if (translated != null) track = translated;
+                if (translated != null) return translated;
             } catch (RuntimeException ex) {
                 Logger.printException(() -> "Could not restore primary translation", ex);
             }
         }
-        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, track);
+        return track;
     }
 
     static synchronized boolean ownsSelection(SelectionOwner owner) {
@@ -918,8 +923,8 @@ public final class CaptionTracks {
     }
 
     @Nullable
-    private static String requestedTarget(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface manager,
-                                          @Nullable Track source) {
+    static synchronized String requestedTarget(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface manager,
+                                               @Nullable Track source) {
         for (int i = 0; i < requestedOutputs.size(); i++) {
             var choice = requestedOutputs.get(i);
             if (!choice.source.sameRendition(source) || manager != choice.catalog.manager.get()) continue;

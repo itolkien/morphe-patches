@@ -22,7 +22,6 @@ import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_51_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_02_or_greater
-import app.morphe.patches.youtube.misc.playservice.is_21_10_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
@@ -305,23 +304,6 @@ internal val preferredCaptionLanguagePatch = patch(
             )
         }
 
-        // Native selection of a track, used to apply a change of the bilingual captions toggle.
-        if (is_21_10_or_greater) {
-            val selector = CaptionSelectionFingerprint.method
-            val defaultReason = CaptionDefaultSelectionFingerprint.instructionMatches.last().fieldReference
-
-            SetSubtitleTrackFingerprint.classDef.addPatchInterface(
-                EXTENSION_SUBTITLE_MANAGER_INTERFACE,
-                "patch_selectCaptionTrack",
-                """
-                    sget-object v0, $defaultReason
-                    check-cast p1, $trackType
-                    invoke-virtual { p0, p1, v0 }, $selector
-                    return-void
-                """
-            )
-        }
-
         // The native setter persists non-null tracks as viewer preferences. Automatic changes
         // use the current playback nonce and go through the ordinary visibility filters.
         if (is_21_15_or_greater) {
@@ -347,18 +329,9 @@ internal val preferredCaptionLanguagePatch = patch(
         // 20.51+ passes the reason of the selection.
         val setterArgs = if (is_20_51_or_greater) "p0 .. p3" else "p0 .. p2"
         val reasonType = if (is_20_51_or_greater) "I" else ""
-        val normalizeReason = if (is_20_51_or_greater) {
-            """
-                invoke-static { p3 }, $EXTENSION_CLASS->normalizeSelectionReason(I)I
-                move-result p3
-            """
-        } else {
-            ""
-        }
         SetSubtitleTrackFingerprint.method.addInstructions(
             0,
             """
-                $normalizeReason
                 invoke-static/range { $setterArgs }, $EXTENSION_CLASS->onSetSubtitleTrack($EXTENSION_SUBTITLE_MANAGER_INTERFACE${CAPTION_TRACK}Ljava/lang/Enum;$reasonType)$CAPTION_TRACK
                 move-result-object p1
                 check-cast p1, $trackType

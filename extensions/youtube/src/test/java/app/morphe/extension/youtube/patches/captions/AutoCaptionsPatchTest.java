@@ -55,25 +55,6 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    public void replayedManualEventDoesNotConsultOrWriteVisibilityPreferences() throws Exception {
-        var field = PreferredCaptionLanguagePatch.class.getDeclaredField("replayingSelection");
-        field.setAccessible(true);
-        var replay = (ThreadLocal<Boolean>) field.get(null);
-        var track = new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
-            @Override public String patch_getLanguageCode() { return "en"; }
-            @Override public String patch_getVssId() { return ".en"; }
-        };
-        try {
-            replay.set(true);
-            assertSame(track, PreferredCaptionLanguagePatch.restoreCaptionTrackForEvent(null, track, () -> 1));
-            assertNull(PreferredCaptionLanguagePatch.restoreCaptionTrackForEvent(null, null, () -> 1));
-        } finally {
-            replay.remove();
-        }
-    }
-
-    @Test
     public void shortsCanFollowRegularVideosOrChooseAnyModeIndependently() {
         for (var regular : CaptionVisibility.AutoCaptionsStyle.values()) {
             if (regular == INHERIT) continue;
@@ -91,23 +72,12 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
     private enum SelectType { DEFAULT, PREFERRED_TRACK }
 
     @Test
-    public void captionButtonUsesLanguageOrderUntilTheViewerChoosesATrack() {
-        assertTrue(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, ON, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, ON, true));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.PREFERRED_TRACK, ON, false));
-    }
-
-    @Test
-    public void unconfirmedOrDisabledButtonsLeaveTheNativeTrackAlone() {
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, UNSET, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, OFF, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                null, ON, false));
+    public void onlyAnEnabledDefaultSelectionRestoresTheCaptionButtonTrack() {
+        assertTrue(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, ON));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.PREFERRED_TRACK, ON));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, UNSET));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, OFF));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(null, ON));
     }
 
     @Test

@@ -32,6 +32,12 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     private final UploadedCaptionTracksTest.Track english = track("en", "one");
     private final UploadedCaptionTracksTest.Track german = track("de", "two");
     private final UploadedCaptionTracksTest.Track japanese = track("ja", "three");
+    private final PreferredCaptionLanguagePatch.CaptionTrackInterface forcedTrack =
+            new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
+                public String patch_getVssId() { return ".fr"; }
+                public String patch_getLanguageCode() { return "fr"; }
+                public boolean patch_isForcedCaption() { return true; }
+            };
 
     private static UploadedCaptionTracksTest.Track track(String tag, String name) {
         return new UploadedCaptionTracksTest.Track(tag, "." + tag + ".dialogue",
@@ -155,14 +161,22 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
                 }));
     }
 
+    @Test public void refreshSkipsForcedCaptionsAndReplacedCatalogs() throws Exception {
+        var events = new java.util.ArrayList<>();
+        manager = automaticManager(forcedTrack, events);
+        installOwner();
+        var owner = CaptionTracks.selectionForVideo(VIDEO);
+        assertTrue(CaptionTracks.ownsSelection(owner));
+        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, forcedTrack);
+        liveCatalog = new Object();
+        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, english);
+        assertTrue(events.isEmpty());
+    }
+
     @Test public void volumeOnlyReloadsWhenOrdinaryCaptionsNeedToChange() {
         var events = new java.util.ArrayList<>();
         var ordinary = automaticManager(english, events);
-        var forced = automaticManager(new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
-            public String patch_getVssId() { return ".fr"; }
-            public String patch_getLanguageCode() { return "fr"; }
-            public boolean patch_isForcedCaption() { return true; }
-        }, events);
+        var forced = automaticManager(forcedTrack, events);
         var empty = automaticManager(null, events);
         AutoCaptionsPatch.selectForVolume(empty, false);
         AutoCaptionsPatch.selectForVolume(ordinary, true);
@@ -404,6 +418,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
 
     @Test public void disabledCaptureLeavesNativeRequestsAndResultsUntouched() throws Exception {
         // With the patch absent, even a previously installed owner must not cause a native read.
+        CaptionsActive.overrideForTest(false, false);
         TranslatedCaptionPensPatch.CaptionRequestInterface input = () -> {
             throw new AssertionError("disabled capture read a native track");
         };
@@ -742,6 +757,20 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         assertSame(english, PreferredCaptionLanguagePatch.restoreCaptionTrackForEvent(manager, english, event));
         assertNull(CaptionTracks.mergedOutput().request());
         assertFalse(session.isActive());
+    }
+
+    @Test public void captionButtonRemembersTheTargetOnlyForTheSameSourceAndCatalog() {
+        var source = CaptionTracks.track(english);
+        CaptionTracks.installDelivery("de", "en", false, null, null);
+        CaptionTracks.onSelectionCleared(manager);
+        try {
+            assertEquals("de", CaptionTracks.requestedTarget(manager, source));
+            assertNull(CaptionTracks.requestedTarget(manager, CaptionTracks.track(track("en", "alternate"))));
+            liveCatalog = new Object();
+            assertNull(CaptionTracks.requestedTarget(manager, source));
+        } finally {
+            CaptionTracks.clearRequestedOutput(manager);
+        }
     }
 
     @Test public void oldClearCannotRetireAnInlineSameRenditionReload() {
