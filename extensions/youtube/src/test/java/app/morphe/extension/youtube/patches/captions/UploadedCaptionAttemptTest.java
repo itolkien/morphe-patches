@@ -594,6 +594,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         var active = CaptionTracks.currentTranslation(state, request);
         assertNotNull(active);
         assertTrue(active.translatesPrimary());
+        assertFalse(CaptionTracks.hasBilingualAppearance(request));
         assertFalse(CaptionTracks.hasBilingualAppearance());
         assertSame(active, CaptionTracks.actionSession(request));
 
@@ -616,6 +617,9 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         assertNotNull(active);
         assertEquals("en", active.primaryLanguage);
         assertEquals("en-gb", active.secondaryLanguage);
+        assertTrue(CaptionTracks.hasBilingualAppearance(state.nativeRequest));
+        CaptionTracks.bindNativeRequest(handler, request(english));
+        assertFalse(CaptionTracks.hasBilingualAppearance(state.nativeRequest));
     }
 
     @Test public void changingTargetDoesNotAuthorizeThePendingReplacement() {

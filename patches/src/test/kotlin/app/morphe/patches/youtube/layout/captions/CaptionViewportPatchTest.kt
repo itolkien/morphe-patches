@@ -29,6 +29,7 @@ import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
+import com.android.tools.smali.dexlib2.iface.instruction.TwoRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
 import com.android.tools.smali.dexlib2.iface.reference.MethodReference
 import kotlinx.coroutines.runBlocking
@@ -419,6 +420,16 @@ class CaptionViewportPatchTest {
                     val placement = CaptionSettingsPlacementFingerprint.instructionMatches.take(5).map {
                         it.fieldReference.toString()
                     }
+                    // The centered copy must pass the source vertical anchor to the native settings constructor.
+                    val copy = nativeCue.methods.single { it.name == "patch_copyBlockFrame" }
+                        .implementation!!.instructions.toList()
+                    val vertical = copy.first {
+                        (it as? ReferenceInstruction)?.reference.toString() == placement[2]
+                    } as TwoRegisterInstruction
+                    val settings = CaptionSettingsConstructorFingerprint.method
+                    val create = copy.single { (it as? ReferenceInstruction)?.reference == settings }
+                    assertEquals((copy.first() as TwoRegisterInstruction).registerA, vertical.registerB)
+                    assertEquals(vertical.registerA, create.registersUsed.elementAt(3))
                     assertEquals(2, fields.count { it == placement[0] })
                     assertEquals(2, fields.count { it == placement[4] })
                     assertTrue(fields.none { it in placement.subList(1, 4) },

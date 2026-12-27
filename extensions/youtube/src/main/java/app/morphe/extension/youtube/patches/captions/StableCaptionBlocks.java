@@ -232,6 +232,12 @@ public final class StableCaptionBlocks {
             return state.automatic && usesBlockLayout();
         }
 
+        /** Manual positions and bilingual groups use the default window as their reference. */
+        public boolean useNativeVerticalAnchor() {
+            return Settings.CAPTION_POSITION.get() < 0
+                    && (origin == null || !CaptionTracks.hasBilingualAppearance(origin));
+        }
+
         /** Injection point: native styled windows need a separate id for each language. */
         public int captionId(int original) {
             if (state.nativePair == null) return original;

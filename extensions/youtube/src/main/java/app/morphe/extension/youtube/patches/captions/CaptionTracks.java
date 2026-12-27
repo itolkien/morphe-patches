@@ -424,7 +424,7 @@ public final class CaptionTracks {
                 && CaptionLanguage.hasSecondaryPreference(Settings.SECONDARY_CAPTION_LANGUAGE.get());
     }
 
-    private static boolean dualEnabled() {
+    static boolean dualEnabled() {
         return hasSecondaryLanguage() && Settings.DUAL_CAPTIONS_ENABLED.get();
     }
 
@@ -532,7 +532,12 @@ public final class CaptionTracks {
 
     /** Presentation follows the installed roles, including pending files and timed-out fallbacks. */
     static synchronized boolean hasBilingualAppearance() {
-        return delivery != null && delivery.bilingual() && nativeRequest != null && nativeRequest.confirmCurrent();
+        return nativeRequest != null && hasBilingualAppearance(nativeRequest) && nativeRequest.confirmCurrent();
+    }
+
+    /** The frame already identifies its request. Layout must not retire a different player. */
+    static synchronized boolean hasBilingualAppearance(NativeRequest origin) {
+        return origin == nativeRequest && delivery != null && delivery.bilingual();
     }
 
     static void refreshAppearance() {

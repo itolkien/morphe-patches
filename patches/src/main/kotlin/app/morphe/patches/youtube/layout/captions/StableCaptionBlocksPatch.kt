@@ -140,9 +140,11 @@ internal val stableCaptionBlocksPatch = patch(
         val cueType = idField.definingClass
         val cueConstructor = CaptionCueConstructorFingerprint.method
         val defaultSettingsField = CaptionDefaultSettingsFingerprint.instructionMatches.first().fieldReference
+        val settingsConstructor = CaptionSettingsConstructorFingerprint.method
 
         val settingsFields = CaptionSettingsPlacementFingerprint
             .instructionMatches.take(5).map { it.fieldReference }
+        val styleField = CaptionAuthoredBackgroundFingerprint.instructionMatches[2].fieldReference
         val visibleSettingsField = settingsFields[3]
         val anchorFields = settingsFields.take(3) + settingsFields[4]
         if (validate) {
@@ -168,7 +170,6 @@ internal val stableCaptionBlocksPatch = patch(
             )
 
             CaptionAuthoredBackgroundFingerprint.let {
-                val style = it.instructionMatches[2].fieldReference
                 val color = it.instructionMatches[3].fieldReference
                 val opacity = it.instructionMatches[5].fieldReference
 
@@ -178,7 +179,7 @@ internal val stableCaptionBlocksPatch = patch(
                     """
                         iget-object v0, p0, $settingsField
                         if-eqz v0, :absent
-                        iget-object v0, v0, $style
+                        iget-object v0, v0, $styleField
                         if-eqz v0, :absent
                         iget-object v1, v0, $color
                         if-nez v1, :authored
@@ -275,7 +276,30 @@ internal val stableCaptionBlocksPatch = patch(
                     invoke-virtual { p1 }, $EXTENSION_FRAME_CLASS->usesDefaultBlockPlacement()Z
                     move-result v0
                     if-eqz v0, :settings_ready
-                    sget-object v6, $defaultSettingsField
+                    # Keep the source vertical anchor while centering the rows, including native roll-up.
+                    sget-object v0, $defaultSettingsField
+                    iget v3, v6, ${anchorFields[2]}
+                    iget v1, v0, ${anchorFields[2]}
+                    if-eq v3, v1, :use_defaults
+                    invoke-virtual { p1 }, $EXTENSION_FRAME_CLASS->useNativeVerticalAnchor()Z
+                    move-result v1
+                    if-eqz v1, :use_defaults
+                    # The presenter can pass the same centered frame back through this method.
+                    iget-object v1, v6, $styleField
+                    if-nez v1, :center
+                    invoke-virtual { p0 }, $type->patch_hasDefaultCaptionHorizontalPlacement()Z
+                    move-result v1
+                    if-nez v1, :settings_ready
+                    :center
+                    iget v1, v0, ${anchorFields[0]}
+                    iget v2, v0, ${anchorFields[1]}
+                    iget-boolean v4, v0, $visibleSettingsField
+                    iget-boolean v5, v0, ${anchorFields[3]}
+                    iget-object v6, v0, $styleField
+                    new-instance v0, ${settingsField.type}
+                    invoke-direct/range { v0 .. v6 }, $settingsConstructor
+                    :use_defaults
+                    move-object v6, v0
                     :settings_ready
                     # Reuse this cue if its frame and placement already match.
                     iget-object v0, p0, $settingsField
