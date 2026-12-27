@@ -27,6 +27,17 @@ public final class CaptionVisibility {
             return this == INHERIT ? regular : this;
         }
 
+        boolean followsVolume() {
+            return this == WITH_VOLUME_ONLY || this == WITHOUT_VOLUME_ONLY;
+        }
+
+        // Resolve automatic selection only. Forced captions still follow the configured mode.
+        AutoCaptionsStyle forMediaVolume(int volume, boolean muted) {
+            if (!muted && volume < 0) return DEFAULT;
+            final boolean silent = muted || volume == 0;
+            return silent == (this == WITHOUT_VOLUME_ONLY) ? BOTH_ENABLED : BOTH_DISABLED;
+        }
+
         boolean disableAutoCaptions(boolean original, boolean automaticSelection) {
             return this == DEFAULT || this == INHERIT || !automaticSelection
                     ? original : this != BOTH_ENABLED && this != WITH_VOLUME_ONLY;

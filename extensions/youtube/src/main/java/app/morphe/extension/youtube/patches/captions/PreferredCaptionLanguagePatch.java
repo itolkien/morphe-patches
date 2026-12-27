@@ -84,6 +84,9 @@ public class PreferredCaptionLanguagePatch {
             return false;
         }
 
+        /** Automatic changes use a native event without writing the viewer's saved CC choice (21.15+). */
+        default void patch_dispatchAutomatic(@Nullable CaptionTrackInterface track, int reason) {}
+
         /**
          * Selects a track as the native player does for a default selection.
          * Added only for YouTube 21.10 and newer, where it is used.
@@ -108,6 +111,9 @@ public class PreferredCaptionLanguagePatch {
          * @return Track vss id (e.g. ".ko", "a.en", "t.ko"), or "-" for the disable option.
          */
         String patch_getVssId();
+
+        /** The automatic forced replacement is not an ordinary CC selection. */
+        default boolean patch_isForcedCaption() { return false; }
 
         /** Native video ID on targets with the known-language visibility patch. */
         @Nullable
@@ -229,6 +235,20 @@ public class PreferredCaptionLanguagePatch {
 
     private static boolean supportedScope(SubtitleManagerInterface manager) {
         return !(manager instanceof KnownCaptionLanguages.Dispatcher) || AutoCaptionsPatch.captionScope(manager).isKnown();
+    }
+
+    /** A muted player can have a catalog without a selected rendition. */
+    @Nullable
+    static synchronized SubtitleManagerInterface foregroundManager() {
+        SubtitleManagerInterface found = null;
+        for (Selection selection : selections.values()) {
+            var catalog = selection.catalog;
+            var manager = catalog.manager().get();
+            if (catalog.nonce() == null || catalog.nonce().isEmpty() || catalog.foreground(manager) == null) continue;
+            if (found != null) return null;
+            found = manager;
+        }
+        return found;
     }
 
     /**

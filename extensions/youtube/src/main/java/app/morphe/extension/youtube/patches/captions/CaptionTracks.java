@@ -233,9 +233,16 @@ public final class CaptionTracks {
         // never a request. A later epoch always requires a new native selection.
         @Nullable PlaybackCatalog published(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface current) {
             if (!awaitingPlayer()) return matches(current) ? this : null;
-            if (current == null || current != manager.get() || !VideoInformation.isForegroundCaptionPlayer(player.get())) return null;
+            return foreground(current);
+        }
+
+        // A live Shorts catalog can acquire a new epoch without reloading tracks. Only a fresh
+        // selection may follow it. A pending request must still match its original installation.
+        @Nullable PlaybackCatalog foreground(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface current) {
+            if (current == null || current != manager.get() || player == null
+                    || !VideoInformation.isForegroundCaptionPlayer(player.get())) return null;
             var live = from(current);
-            return live != null && same(identity, live.identity) && sameBinding(live) && live.authorized() ? live : null;
+            return live != null && sameCatalog(live) && live.authorized() ? live : null;
         }
 
         // A missing player binding is supported by older hosts. Request retirement still revokes the source.
@@ -253,7 +260,11 @@ public final class CaptionTracks {
 
         // Both readers have validated their snapshots. Do not enter the native manager again.
         boolean sameInstallation(PlaybackCatalog other) {
-            return epoch == other.epoch && same(identity, other.identity) && sameBinding(other);
+            return epoch == other.epoch && sameCatalog(other);
+        }
+
+        boolean sameCatalog(PlaybackCatalog other) {
+            return same(identity, other.identity) && sameBinding(other);
         }
 
         private boolean sameBinding(PlaybackCatalog other) {
@@ -664,8 +675,9 @@ public final class CaptionTracks {
      * Injection point.
      */
     public static void onVideoId(@Nullable String id) {
-        if (!StableCaptionBlocks.isEnabled()) return;
         try {
+            if (id != null) AutoCaptionsPatch.onCaptionVideoId();
+            if (!StableCaptionBlocks.isEnabled()) return;
             synchronized (CaptionTracks.class) {
                 var waiting = waitingForForeground;
                 if (waiting != null && id != null) UploadQueue.main.post(() -> resumeForeground(waiting, id));

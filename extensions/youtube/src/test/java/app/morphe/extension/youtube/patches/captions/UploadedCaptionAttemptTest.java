@@ -114,10 +114,15 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
                 content, player, epoch, account, nonce);
         var identity = new WeakReference<>(catalog);
         assertTrue(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, epoch, account, nonce)));
-        assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, new Object(), account, nonce)));
+        // A Short can finish player registration after it selects a track. A new volume
+        // event can use that catalog but an old request must not publish into the new epoch.
+        var registered = new CaptionTracks.PlaybackCatalog(owner, identity, content, player, new Object(), account, nonce);
+        assertTrue(original.sameCatalog(registered));
+        assertFalse(original.sameInstallation(registered));
         assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, epoch, new Object(), nonce)));
         assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, null, player, epoch, account, nonce)));
         var next = new WeakReference<>(new Object());
+        assertFalse(original.sameCatalog(new CaptionTracks.PlaybackCatalog(owner, next, content, player, epoch, account, nonce)));
         assertFalse(new CaptionTracks.PlaybackCatalog(owner, next, content, player, epoch, account, nonce).resumes(original));
         Object resumed = new Object();
         assertTrue(new CaptionTracks.PlaybackCatalog(owner, next, content, player, resumed, account, nonce).resumes(original));
@@ -131,6 +136,42 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         content.clear();
         assertFalse(new CaptionTracks.PlaybackCatalog(owner, next, content, player, resumed, account, nonce).resumes(original));
         java.lang.ref.Reference.reachabilityFence(controller);
+    }
+
+    private PreferredCaptionLanguagePatch.SubtitleManagerInterface automaticManager(
+            PreferredCaptionLanguagePatch.CaptionTrackInterface selected, List<Object> events) {
+        var type = PreferredCaptionLanguagePatch.SubtitleManagerInterface.class;
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "patch_getCaptionNativeSession" -> catalog;
+                    case "patch_getCaptionCatalogIdentity" -> liveCatalog;
+                    case "patch_getSelectedCaptionTrack" -> selected;
+                    case "patch_dispatchAutomatic" -> {
+                        assertEquals(CaptionVisibility.SELECTION_REASON_TRACKS_LOADED, args[1]);
+                        events.add(args[0]);
+                        yield null;
+                    }
+                    default -> throw new AssertionError(method.getName());
+                }));
+    }
+
+    @Test public void volumeOnlyReloadsWhenOrdinaryCaptionsNeedToChange() {
+        var events = new java.util.ArrayList<>();
+        var ordinary = automaticManager(english, events);
+        var forced = automaticManager(new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
+            public String patch_getVssId() { return ".fr"; }
+            public String patch_getLanguageCode() { return "fr"; }
+            public boolean patch_isForcedCaption() { return true; }
+        }, events);
+        var empty = automaticManager(null, events);
+        AutoCaptionsPatch.selectForVolume(empty, false);
+        AutoCaptionsPatch.selectForVolume(ordinary, true);
+        AutoCaptionsPatch.selectForVolume(forced, false);
+        assertTrue(events.isEmpty());
+        AutoCaptionsPatch.selectForVolume(ordinary, false);
+        AutoCaptionsPatch.selectForVolume(forced, true);
+        AutoCaptionsPatch.selectForVolume(empty, true);
+        assertEquals(java.util.Arrays.asList(null, null, null), events);
     }
 
     @Test public void manualCcFollowsOnlyTheCurrentPlaybackWhenTheManagerIsReused() {

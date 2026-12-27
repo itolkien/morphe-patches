@@ -237,6 +237,11 @@ class CaptionViewportPatchTest {
                         "The range sampler must retain committed playback behavior")
                     assertEquals(if (is_21_30_or_greater) 1 else 0,
                         hostCalls("AutoCaptionsPatch", "ignoreMuteSelection").size)
+                    val reload = Fingerprint(name = "patch_dispatchAutomatic", filters = listOf(
+                        methodCall(reference = CaptionSelectionEventConstructorFingerprint.originalMethod),
+                        methodCall(reference = SubtitleManagerFingerprint.originalMethod)
+                    ))
+                    assertEquals(SubtitleManagerFingerprint.classDef.type, reload.method.definingClass)
                     val history = hostCalls("NativeCaptionFormatting", "appendStyledCaption")
                     assertEquals(if (is_21_46_or_greater) 1 else 0, history.size)
                     if (is_21_46_or_greater) {

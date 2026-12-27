@@ -36,8 +36,6 @@ private const val EVENT =
     $$"Lapp/morphe/extension/youtube/patches/captions/KnownCaptionLanguages$Event;"
 private const val DISPATCHER =
     $$"Lapp/morphe/extension/youtube/patches/captions/KnownCaptionLanguages$Dispatcher;"
-private const val CAPTION_TRACK =
-    $$"Lapp/morphe/extension/youtube/patches/captions/PreferredCaptionLanguagePatch$CaptionTrackInterface;"
 private const val AUTO_CAPTIONS =
     "Lapp/morphe/extension/youtube/patches/captions/AutoCaptionsPatch;"
 private const val SABR_AUDIO_FORMAT =

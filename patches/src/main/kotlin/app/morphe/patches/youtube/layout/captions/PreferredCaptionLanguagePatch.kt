@@ -23,6 +23,7 @@ import app.morphe.patches.youtube.misc.extension.sharedExtensionPatch
 import app.morphe.patches.youtube.misc.playservice.is_20_51_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_02_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_10_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.versionCheckPatch
@@ -40,7 +41,7 @@ private const val AUTO_CAPTIONS_CLASS =
     "Lapp/morphe/extension/youtube/patches/captions/AutoCaptionsPatch;"
 internal const val EXTENSION_SUBTITLE_MANAGER_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/captions/PreferredCaptionLanguagePatch$SubtitleManagerInterface;"
-private const val EXTENSION_CAPTION_TRACK_INTERFACE =
+internal const val CAPTION_TRACK =
     $$"Lapp/morphe/extension/youtube/patches/captions/PreferredCaptionLanguagePatch$CaptionTrackInterface;"
 private const val EXTENSION_SELECTION_CONTROLLER_INTERFACE =
     $$"Lapp/morphe/extension/youtube/patches/captions/PreferredCaptionLanguagePatch$SelectionController;"
@@ -87,7 +88,7 @@ internal val preferredCaptionLanguagePatch = patch(
             }
 
             addPatchInterface(
-                EXTENSION_CAPTION_TRACK_INTERFACE,
+                CAPTION_TRACK,
                 "patch_getLanguageCode",
                 """
                     ${getterSmali(isDisableOptionFingerprint, 1)}
@@ -96,7 +97,7 @@ internal val preferredCaptionLanguagePatch = patch(
             )
 
             addPatchInterface(
-                EXTENSION_CAPTION_TRACK_INTERFACE,
+                CAPTION_TRACK,
                 "patch_getVssId",
                 """
                     ${getterSmali(isAutoTranslatedFingerprint, 0)}
@@ -297,7 +298,7 @@ internal val preferredCaptionLanguagePatch = patch(
             it.method.addInstructions(
                 moveResultIndex + 1,
                 """
-                    invoke-static { v$subtitleManagerRegister, v$trackRegister }, $EXTENSION_CLASS->getPreferredCaptionTrack($EXTENSION_SUBTITLE_MANAGER_INTERFACE$EXTENSION_CAPTION_TRACK_INTERFACE)$EXTENSION_CAPTION_TRACK_INTERFACE
+                    invoke-static { v$subtitleManagerRegister, v$trackRegister }, $EXTENSION_CLASS->getPreferredCaptionTrack($EXTENSION_SUBTITLE_MANAGER_INTERFACE$CAPTION_TRACK)$CAPTION_TRACK
                     move-result-object v$trackRegister
                     check-cast v$trackRegister, $trackType
                 """
@@ -321,6 +322,26 @@ internal val preferredCaptionLanguagePatch = patch(
             )
         }
 
+        // The native setter persists non-null tracks as viewer preferences. Automatic changes
+        // use the current playback nonce and go through the ordinary visibility filters.
+        if (is_21_15_or_greater) {
+            isDisableOptionFingerprint.classDef.addPatchInterface(CAPTION_TRACK, "patch_isForcedCaption",
+                ForcedCaptionTrackFingerprint.instructionMatches.single().fieldReference)
+            val defaultType = CaptionDefaultSelectionFingerprint.instructionMatches.last().fieldReference
+            val nonce = CaptionSelectionEventCreatorFingerprint.instructionMatches.first().methodReference
+            val constructor = CaptionSelectionEventConstructorFingerprint.originalMethod
+            SubtitleManagerFingerprint.classDef.addPatchInterface(EXTENSION_SUBTITLE_MANAGER_INTERFACE, "patch_dispatchAutomatic", """
+                check-cast p1, $trackType
+                new-instance v0, ${constructor.definingClass}
+                sget-object v1, $defaultType
+                invoke-virtual { p0 }, $nonce
+                move-result-object v2
+                invoke-direct { v0, p1, v1, p2, v2 }, $constructor
+                invoke-virtual { p0, v0 }, ${SubtitleManagerFingerprint.originalMethod}
+                return-void
+            """)
+        }
+
         installViewerCaptionCommands()
 
         // 20.51+ passes the reason of the selection.
@@ -338,7 +359,7 @@ internal val preferredCaptionLanguagePatch = patch(
             0,
             """
                 $normalizeReason
-                invoke-static/range { $setterArgs }, $EXTENSION_CLASS->onSetSubtitleTrack($EXTENSION_SUBTITLE_MANAGER_INTERFACE${EXTENSION_CAPTION_TRACK_INTERFACE}Ljava/lang/Enum;$reasonType)$EXTENSION_CAPTION_TRACK_INTERFACE
+                invoke-static/range { $setterArgs }, $EXTENSION_CLASS->onSetSubtitleTrack($EXTENSION_SUBTITLE_MANAGER_INTERFACE${CAPTION_TRACK}Ljava/lang/Enum;$reasonType)$CAPTION_TRACK
                 move-result-object p1
                 check-cast p1, $trackType
             """
@@ -362,7 +383,7 @@ internal val preferredCaptionLanguagePatch = patch(
             val store = selected.getInstruction<TwoRegisterInstruction>()
             val track = store.registerA
             val manager = store.registerB
-            val parameters = "$EXTENSION_SUBTITLE_MANAGER_INTERFACE$EXTENSION_CAPTION_TRACK_INTERFACE"
+            val parameters = "$EXTENSION_SUBTITLE_MANAGER_INTERFACE$CAPTION_TRACK"
             val event = $$"Lapp/morphe/extension/youtube/patches/captions/KnownCaptionLanguages$Event;"
             if (!is_21_30_or_greater) {
                 val reason = SubtitleManagerFingerprint.instructionMatches.first().fieldReference
@@ -372,7 +393,7 @@ internal val preferredCaptionLanguagePatch = patch(
                 mutableClassDefBy(reason.definingClass).addPatchInterface(event, "patch_captionSelectionReason", reason)
             }
             val restore = "invoke-static { v$manager, v$track, p1 }, " +
-                    "$EXTENSION_CLASS->restoreCaptionTrackForEvent($parameters$event)$EXTENSION_CAPTION_TRACK_INTERFACE"
+                    "$EXTENSION_CLASS->restoreCaptionTrackForEvent($parameters$event)$CAPTION_TRACK"
             it.method.addInstructions(
                 selected.index,
                 """
@@ -431,7 +452,7 @@ private fun installViewerCaptionCommands() {
         fingerprint.method.addInstructionsAtControlFlowLabel(
             call.index,
             "invoke-static { v$controllerRegister, v$trackRegister }, $EXTENSION_CLASS->$extensionMethod(" +
-                    "$EXTENSION_SELECTION_CONTROLLER_INTERFACE$EXTENSION_CAPTION_TRACK_INTERFACE)V"
+                    "$EXTENSION_SELECTION_CONTROLLER_INTERFACE$CAPTION_TRACK)V"
         )
     }
 

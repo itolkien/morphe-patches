@@ -7,6 +7,7 @@
 
 package app.morphe.extension.youtube.patches.captions;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -117,6 +118,26 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
         assertTrue(UNSET.enableDefaultSelection(BOTH_ENABLED, false));
         assertTrue(UNSET.enableDefaultSelection(DEFAULT, true));
         assertFalse(UNSET.enableDefaultSelection(DEFAULT, false));
+    }
+
+    @Test
+    public void volumeModesAreOppositeAndNeverReplaceAManualChoice() {
+        for (var mode : CaptionVisibility.AutoCaptionsStyle.values()) {
+            final boolean muted = mode == WITHOUT_VOLUME_ONLY;
+            assertEquals(muted || mode == WITH_VOLUME_ONLY, mode.followsVolume());
+            if (!mode.followsVolume()) continue;
+            var audible = mode.forMediaVolume(7, false);
+            var silent = mode.forMediaVolume(0, false);
+            assertSame(muted ? BOTH_ENABLED : BOTH_DISABLED, silent);
+            assertSame(muted ? BOTH_DISABLED : BOTH_ENABLED, audible);
+            assertEquals(muted, UNSET.enableDefaultSelection(silent, false));
+            assertEquals(muted, UNSET.disableCaptions(audible, !muted, true));
+            assertSame(silent, mode.forMediaVolume(7, true));
+            assertSame(DEFAULT, mode.forMediaVolume(-1, false));
+            assertTrue(mode.allowsForcedCaptions());
+            assertFalse(OFF.enableDefaultSelection(audible, true));
+            assertFalse(ON.disableCaptions(silent, true, true));
+        }
     }
 
     @Test
