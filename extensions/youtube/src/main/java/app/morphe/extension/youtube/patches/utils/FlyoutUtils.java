@@ -1091,9 +1091,7 @@ public final class FlyoutUtils {
             nextButtonIndex = CopyVideoLinkButton.addFlyoutButton(flyoutPanel, nextButtonIndex, flyoutVideoId);
         }
 
-        if (CopyTranscriptPatch.isPatchIncluded()) {
-            nextButtonIndex = CopyTranscriptPatch.addFlyoutButton(flyoutPanel, nextButtonIndex, shortVideoId);
-        }
+        nextButtonIndex = addShortsTranscriptButtons(flyoutPanel, nextButtonIndex, shortVideoId);
 
         if (ShortsDownloadButton.isPatchIncluded()) {
             nextButtonIndex = ShortsDownloadButton.addFlyoutButton(flyoutPanel, nextButtonIndex, shortVideoId, true, null);
@@ -1102,6 +1100,25 @@ public final class FlyoutUtils {
         nextButtonIndex = AiSListSubmitDialog.addFlyoutButton(flyoutPanel, nextButtonIndex, shortVideoId);
 
         return ChannelWhitelist.addFlyoutButtons(flyoutPanel, nextButtonIndex, false);
+    }
+
+    private static int addShortsTranscriptButtons(Object panel, int index, String videoId) {
+        if (videoId.isEmpty() || !CopyTranscriptPatch.shortsActionsEnabled()) return index;
+        // A new binding gets a new reference, even if YouTube reuses the panel for the same Short.
+        var binding = flyoutElementsPanelRef;
+        String boundId = flyoutVideoId;
+        // A feed card owns its video independently of the player, even for the same Short.
+        final boolean player = isShortsPlayerFlyout;
+        Object playback = player ? VideoInformation.captionPlaybackEpoch() : null;
+        return CopyTranscriptPatch.addFlyoutButton(panel, index, videoId, () -> {
+            if (!flyoutElementsAdded || binding != flyoutElementsPanelRef
+                    || player != isShortsPlayerFlyout || !boundId.equals(flyoutVideoId)) return false;
+            if (player && (playback != VideoInformation.captionPlaybackEpoch()
+                    || !videoId.equals(VideoInformation.getVideoId()))) return false;
+            Object current = binding.get();
+            return current instanceof Dialog dialog && dialog == flyoutDialog && dialog.isShowing()
+                    || current instanceof PopupWindow popup && popup == flyoutPopupWindow && popup.isShowing();
+        });
     }
 
     private static int addVideoFlyoutButtons(Object flyoutPanel, int nextButtonIndex) {
@@ -1198,8 +1215,8 @@ public final class FlyoutUtils {
             );
         }
 
-        if (isShortFlyout && CopyTranscriptPatch.isPatchIncluded()) {
-            nextButtonIndex = CopyTranscriptPatch.addFlyoutButton(flyoutPanel, nextButtonIndex, flyoutVideoId);
+        if (isShortFlyout) {
+            nextButtonIndex = addShortsTranscriptButtons(flyoutPanel, nextButtonIndex, flyoutVideoId);
         }
 
         // The menus of Shorts in the feed have no download option,

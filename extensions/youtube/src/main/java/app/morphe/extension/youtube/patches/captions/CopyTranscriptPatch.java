@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.innertube.utils.AuthUtils;
@@ -93,7 +94,7 @@ public final class CopyTranscriptPatch {
 
 
     @SuppressWarnings("SameReturnValue")
-    public static boolean isPatchIncluded() {
+    private static boolean isPatchIncluded() {
         return false; // Modified during patching.
     }
 
@@ -199,19 +200,16 @@ public final class CopyTranscriptPatch {
         return button;
     }
 
-    /**
-     * Called by {@link FlyoutUtils} for the menus of Shorts.
-     */
-    public static int addFlyoutButton(Object flyoutPanel, int nextButtonIndex, String videoId) {
-        if (!CaptionsActive.captions()) return nextButtonIndex;
-        if (!Settings.COPY_TRANSCRIPT.get() || !Settings.COPY_TRANSCRIPT_SHORTS_FLYOUT.get()
-                || videoId.isEmpty()) {
-            return nextButtonIndex;
-        }
+    public static boolean shortsActionsEnabled() {
+        return isPatchIncluded() && CaptionsActive.captions()
+                && Settings.COPY_TRANSCRIPT.get() && Settings.COPY_TRANSCRIPT_SHORTS_FLYOUT.get();
+    }
 
+    /** Called for an enabled Shorts menu. Validate the original binding again before export. */
+    public static int addFlyoutButton(Object flyoutPanel, int nextButtonIndex, String videoId,
+                                      BooleanSupplier currentMenu) {
         // Disabled until the captions are loaded, and stays disabled without captions,
         // like the Captions item of the menu.
-        Object playback = VideoInformation.captionPlaybackEpoch();
         Object account = AuthUtils.getAccountEpoch();
         Future<CaptionTrackRequest.Captions> captions = Utils.submitOnBackgroundThread(
                 () -> CaptionTrackRequest.fetchCaptions(videoId));
@@ -229,9 +227,10 @@ public final class CopyTranscriptPatch {
                 resource
         );
         return FlyoutUtils.addFlyoutButton(flyoutPanel, exportIcon(), str(EXPORT_TITLE), view -> {
+            if (!shortsActionsEnabled() || !view.isAttachedToWindow() || !currentMenu.getAsBoolean()
+                    || account != AuthUtils.getAccountEpoch()) return;
             FlyoutUtils.dismissFlyout();
-            if (account == AuthUtils.getAccountEpoch() && playback == VideoInformation.captionPlaybackEpoch()
-                    && videoId.equals(VideoInformation.getVideoId())) startExport(view.getContext(), videoId);
+            startExport(view.getContext(), videoId);
         }, nextButtonIndex, resource);
     }
 
