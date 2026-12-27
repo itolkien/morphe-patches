@@ -97,7 +97,7 @@ public class CaptionSourceIdentityTest extends CaptionsEnabledTest {
             assertFalse(target.getName().getRuns(0).getText().isEmpty());
             assertTrue(AutoTranslateCaptionsPatch.isAutomaticCaption(target.getVssId(), target.getBaseUrl()));
         }
-        for (String order : List.of("off", "video", "tr,en-US", "default", "und")) {
+        for (String order : List.of("off", "video", "tr,video", "tr,en-US", "default", "und")) {
             assertEquals(order, original, download(original, CaptionLanguage.parseOrder(order)));
         }
         var mismatched = UPLOAD.toBuilder().setBaseUrl(URL + "#id");
@@ -107,6 +107,30 @@ public class CaptionSourceIdentityTest extends CaptionsEnabledTest {
         assertSkipped(original.toBuilder().setCaptionTracks(0, ASR.toBuilder().setBaseUrl(URL + "&tlang=ar")));
         String otherVideo = URL.replace("P6pcTK0wTYA", "ICptdNWO4S0");
         assertSkipped(original.toBuilder().setCaptionTracks(0, ASR.toBuilder().setBaseUrl(otherVideo)));
+    }
+
+    @Test public void downloadResolvesTheFirstAllowedTargetPerAudioEvenForASharedSource() throws Exception {
+        var catalog = OfflineCaptionTracklist.newBuilder().addCaptionTracks(ASR)
+                .addAudioTracks(FIRST_ONLY).addAudioTracks(FIRST_ONLY).addAudioTracks(FIRST_ONLY)
+                .addTranslationLanguages(OfflineTranslationLanguage.newBuilder()
+                        .setLanguageCode("tr").addExcludedAudioIndices(1).addExcludedAudioIndices(2))
+                .build();
+        var result = OfflineCaptionTracklist.parseFrom(download(catalog, List.of("tr", "de")).toByteArray());
+        assertEquals(3, result.getCaptionTracksCount());
+        assertEquals(BOTH, result.getAudioTracks(0));
+        assertEquals(List.of(0, 2), result.getAudioTracks(1).getCaptionTrackIndicesList());
+        assertEquals(result.getAudioTracks(1), result.getAudioTracks(2));
+        assertEquals("ta.en.tr", result.getCaptionTracks(1).getVssId());
+        assertEquals("ta.en.de", result.getCaptionTracks(2).getVssId());
+        assertEquals(URL + "&tlang=de", result.getCaptionTracks(2).getBaseUrl());
+        assertEquals(catalog, download(catalog, List.of("tr", "video")));
+        assertEquals(catalog, download(catalog, List.of("tr", "en")));
+        var excluded = catalog.toBuilder()
+                .setTranslationLanguages(0, catalog.getTranslationLanguages(0).toBuilder().addExcludedAudioIndices(0))
+                .addTranslationLanguages(OfflineTranslationLanguage.newBuilder().setLanguageCode("de")
+                        .addExcludedAudioIndices(0).addExcludedAudioIndices(1).addExcludedAudioIndices(2))
+                .build();
+        assertEquals(excluded, download(excluded, List.of("tr", "de")));
     }
 
     @Test public void downloadFollowsTheNativeTranslationSourceForEachAudio() {

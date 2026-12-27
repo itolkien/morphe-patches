@@ -306,27 +306,17 @@ public final class AutoTranslateCaptionsPatch {
         int count = tracks.getCaptionTracksCount();
         if (count == 0 || tracks.getAudioTracksCount() == 0) return;
         var targets = CaptionLanguage.orderedTargets(locale, order);
-        String target = null;
-        for (String preference : targets) {
-            if (CaptionLanguage.isVideoLanguage(preference)) return;
-            if (target == null) target = CaptionLanguage.translationLanguage(preference);
-        }
-        if (target == null) return;
+        if (targets.isEmpty() || targets.contains(CaptionLanguage.VIDEO_LANGUAGE)) return;
 
-        Map<Integer, Integer> translations = new HashMap<>();
+        Map<OfflineTranslation, Integer> translations = new HashMap<>();
         for (int i = 0; i < tracks.getAudioTracksCount(); i++) {
             var audio = tracks.getAudioTracks(i);
-            int index = offlineSource(tracks, count, i, targets, target);
-            if (index < 0) continue;
-            var source = tracks.getCaptionTracks(index);
-            if (audio.getHasForcedTrack() && audio.getForcedCaptionTrackIndex() == index) continue;
-            if (source.getVssId().startsWith("a.") ? !"asr".equals(source.getKind()) : !source.getKind().isEmpty()) continue;
-            if (!videoId.equals(originalVideoId(source.getLanguageCode(), source.getVssId(), source.getBaseUrl()))
-                    || CaptionLanguage.getLanguageKey(target).equals(CaptionLanguage.getLanguageKey(source.getLanguageCode()))) continue;
-
-            // Multiple audio tracks can share the same source. Only append one copy.
-            Integer translated = translations.get(index);
+            var choice = offlineTranslation(videoId, tracks, count, i, targets);
+            if (choice == null) continue;
+            Integer translated = translations.get(choice);
             if (translated == null) {
+                var source = tracks.getCaptionTracks(choice.source);
+                String target = choice.target;
                 translated = tracks.getCaptionTracksCount();
                 String name = CaptionLanguage.translationLanguageName(target, locale);
                 tracks.addCaptionTracks(OfflineCaptionTrack.newBuilder()
@@ -334,25 +324,46 @@ public final class AutoTranslateCaptionsPatch {
                         .setVssId("t" + source.getVssId() + "." + target)
                         .setLanguageCode(target)
                         .setName(FormattedString.newBuilder().addRuns(TextRun.newBuilder().setText(name))));
-                translations.put(index, translated);
+                translations.put(choice, translated);
             }
             tracks.setAudioTracks(i, audio.toBuilder().addCaptionTrackIndices(translated));
         }
     }
 
-    /** Mirrors the player's translation source order within the selected audio, never catalog order. */
-    private static int offlineSource(OfflineCaptionTracklist.Builder tracks, int count, int audioIndex,
-                                     List<String> targets, String target) {
+    // Audio tracks sharing a source can exclude different translation targets.
+    private record OfflineTranslation(int source, String target) {}
+
+    @Nullable
+    private static OfflineTranslation offlineTranslation(String videoId, OfflineCaptionTracklist.Builder tracks,
+                                                          int count, int audioIndex, List<String> targets) {
         var audio = tracks.getAudioTracks(audioIndex);
         var direct = audio.getCaptionTrackIndicesList();
-        if (direct.isEmpty()) return -1;
+        if (direct.isEmpty()) return null;
         for (int index : direct) {
-            if (index < 0 || index >= count) return -1;
+            if (index < 0 || index >= count) return null;
             String language = tracks.getCaptionTracks(index).getLanguageCode();
             for (String preference : targets) {
-                if (CaptionLanguage.matchRank(language, preference) > 0) return -1;
+                if (CaptionLanguage.matchRank(language, preference) > 0) return null;
             }
         }
+        for (String preference : targets) {
+            String target = CaptionLanguage.translationLanguage(preference);
+            if (target == null) continue;
+            final int index = offlineSource(tracks, audioIndex, target);
+            if (index < 0 || audio.getHasForcedTrack() && audio.getForcedCaptionTrackIndex() == index) continue;
+            var source = tracks.getCaptionTracks(index);
+            if (source.getVssId().startsWith("a.") ? !"asr".equals(source.getKind()) : !source.getKind().isEmpty()) continue;
+            if (!videoId.equals(originalVideoId(source.getLanguageCode(), source.getVssId(), source.getBaseUrl()))
+                    || CaptionLanguage.getLanguageKey(target).equals(CaptionLanguage.getLanguageKey(source.getLanguageCode()))) continue;
+            return new OfflineTranslation(index, target);
+        }
+        return null;
+    }
+
+    /** Mirrors the player's translation source order within the selected audio, never catalog order. */
+    private static int offlineSource(OfflineCaptionTracklist.Builder tracks, int audioIndex, String target) {
+        var audio = tracks.getAudioTracks(audioIndex);
+        var direct = audio.getCaptionTrackIndicesList();
         for (var language : tracks.getTranslationLanguagesList()) {
             if (!target.equalsIgnoreCase(language.getLanguageCode())) continue;
             if (language.getExcludedAudioIndicesList().contains(audioIndex)) return -1;
