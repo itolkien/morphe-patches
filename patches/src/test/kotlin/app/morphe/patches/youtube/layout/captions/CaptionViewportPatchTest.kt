@@ -15,6 +15,7 @@ import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.packageMetadata
 import app.morphe.patcher.patch.patch
+import app.morphe.patcher.util.p0Register
 import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.youtube.layout.player.fullscreen.YouTubePlayerViewOnLayoutFingerprint
 import app.morphe.patches.youtube.layout.player.fullscreen.fullscreenVideoScalePatch
@@ -23,7 +24,9 @@ import app.morphe.patches.youtube.misc.playservice.is_21_15_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_46_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_49_or_greater
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.iface.instruction.OffsetInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.OneRegisterInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.ReferenceInstruction
 import com.android.tools.smali.dexlib2.iface.instruction.WideLiteralInstruction
@@ -299,6 +302,22 @@ class CaptionViewportPatchTest {
                         first.startRegister)
                 }
                 val legacy = "${extension}LegacyCaptionPen;"
+                if (is_21_49_or_greater) {
+                    val html = Fingerprint(filters = listOf(methodCall(name = "appendLegacyEmphasis",
+                        definingClass = "${extension}NativeCaptionFormatting;"))).matchAll()
+                    assertEquals(2, html.size)
+                    for (match in html) {
+                        val code = match.method.implementation!!.instructions
+                        assertEquals(CAPTIONS_ACTIVE, (code.first() as? ReferenceInstruction)?.reference.toString())
+                        assertEquals(Opcode.IF_EQZ, code[1].opcode)
+                        assertEquals((code[0] as OneRegisterInstruction).registerA,
+                            (code[1] as OneRegisterInstruction).registerA)
+                        assertEquals(Opcode.CONST_4, code[2].opcode)
+                        assertEquals(match.method.p0Register + 1, (code[2] as OneRegisterInstruction).registerA)
+                        assertEquals(0L, (code[2] as WideLiteralInstruction).wideLiteral)
+                        assertEquals(code[1].codeUnits + code[2].codeUnits, (code[1] as OffsetInstruction).codeOffset)
+                    }
+                }
                 val restores = Fingerprint(filters = listOf(methodCall(name = "restore", definingClass = legacy)))
                     .matchAllOrNull().orEmpty().filterNot { it.classDef.type.startsWith(extension) }
                 val appearance = Fingerprint(

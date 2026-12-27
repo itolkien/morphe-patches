@@ -571,8 +571,17 @@ private fun hookLegacyPenHtml2149(penType: String, italicField: FieldReference) 
                 )
             }
 
-            // The pen can have other styles without a color or italic.
-            method.addInstruction(0, "const/4 p1, 0x0")
+            // Only bypass the native fast path when we can add styles beyond color and italic.
+            method.addInstructions(
+                0,
+                """
+                    sget-boolean t0, $CAPTIONS_ACTIVE
+                    if-eqz t0, :unchanged
+                    const/4 p1, 0x0
+                    :unchanged
+                    nop
+                """
+            )
         }
     }
 }

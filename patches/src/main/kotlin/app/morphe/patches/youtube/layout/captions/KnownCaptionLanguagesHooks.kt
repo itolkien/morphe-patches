@@ -195,6 +195,7 @@ private fun installSabrAudioFormat(
     val builderId = ImmutableField(builderType, fieldName, FORMAT_ID, AccessFlags.PUBLIC.value, null, null, null)
 
     val publish = SabrFormatPublishFingerprint
+    // Format equality must stay consistent for the entire process, even if language preferences change.
     // The parser is shared by video and audio. Only audio participates in caption identity.
     val parser = publish.classDef
     val parserId = publish.instructionMatches.first().fieldReference
@@ -211,6 +212,8 @@ private fun installSabrAudioFormat(
         returnType = "V",
         parameters = listOf(formatType),
         smali = """
+            sget-boolean v0, $CAPTIONS_ACTIVE
+            if-eqz v0, :done
             iget-object v0, p0, $holder
             iget-object v0, v0, $trackType
             sget-object v1, $audioType
@@ -236,8 +239,11 @@ private fun installSabrAudioFormat(
         returnType = "V",
         parameters = listOf(builderType),
         smali = """
+            sget-boolean v0, $CAPTIONS_ACTIVE
+            if-eqz v0, :done
             iget-object v0, p1, $builderId
             iput-object v0, p0, $formatId
+            :done
             return-void
         """
     )
@@ -253,8 +259,11 @@ private fun installSabrAudioFormat(
         returnType = "V",
         parameters = listOf(formatType),
         smali = """
+            sget-boolean v0, $CAPTIONS_ACTIVE
+            if-eqz v0, :done
             iget-object v0, p1, $formatId
             iput-object v0, p0, $builderId
+            :done
             return-void
         """
     )
@@ -285,6 +294,8 @@ private fun installSabrAudioFormat(
     equals.method.addInstructions(
         sameFormat.first().index + 1,
         """
+            sget-boolean v$first, $CAPTIONS_ACTIVE
+            if-eqz v$first, :same
             iget-object v$first, p0, $formatId
             iget-object v$second, v$other, $formatId
             if-eq v$first, v$second, :same

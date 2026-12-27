@@ -12,6 +12,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import org.junit.After;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -40,6 +41,10 @@ public class TranslatedCaptionPensPatchTest extends CaptionsEnabledTest {
     private static final Request ORIGINAL = new Request(new Track(".tr"));
     private static final Request TRANSLATED = new Request(new Track("t.en.tr"));
 
+    @After public void clearParsedRequest() {
+        TranslatedCaptionPensPatch.setParsedRequest(null);
+    }
+
     @Test public void translatedTrackUsesDefaultPen() {
         TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
         assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
@@ -52,14 +57,10 @@ public class TranslatedCaptionPensPatchTest extends CaptionsEnabledTest {
         attributes.addAttribute("", "pd", "pd", "CDATA", "1");
         attributes.addAttribute("", "wfc", "wfc", "CDATA", "1122867");
         attributes.addAttribute("", "wfo", "wfo", "CDATA", "96");
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            assertEquals(new NativeCaptionFormatting.WindowStyle(1, true, 0x112233, 96, 0, null),
-                    NativeCaptionFormatting.readWindowStyle(attributes, null));
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
-        }
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        assertEquals(new NativeCaptionFormatting.WindowStyle(1, true, 0x112233, 96, 0, null),
+                NativeCaptionFormatting.readWindowStyle(attributes, null));
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
     }
 
     @Test public void originalTrackParsedAfterTranslatedKeepsPens() {
@@ -138,70 +139,58 @@ public class TranslatedCaptionPensPatchTest extends CaptionsEnabledTest {
             """;
 
     @Test public void visibleCueWidePenRetainsNativePlacementAndOriginalInput() throws Exception {
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            assertPublisherInputUnchanged(PUBLISHER);
-            assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(8));
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(0));
-            assertTrue(TranslatedCaptionPensPatch.preservesPublisherPens());
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        assertPublisherInputUnchanged(PUBLISHER);
+        assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(8));
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(0));
+        assertTrue(TranslatedCaptionPensPatch.preservesPublisherPens());
 
-            var attributes = new org.xml.sax.helpers.AttributesImpl();
-            attributes.addAttribute("", "fc", "fc", "CDATA", "#FFFFFF");
-            attributes.addAttribute("", "id", "id", "CDATA", "7");
-            assertEquals("#ffffff", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
-            attributes.setValue(1, "8");
-            assertEquals("#FFFFFF", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
+        var attributes = new org.xml.sax.helpers.AttributesImpl();
+        attributes.addAttribute("", "fc", "fc", "CDATA", "#FFFFFF");
+        attributes.addAttribute("", "id", "id", "CDATA", "7");
+        assertEquals("#ffffff", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
+        attributes.setValue(1, "8");
+        assertEquals("#FFFFFF", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
 
-            assertPublisherInputUnchanged(PUBLISHER.replace(" p=\"7\">Bir &amp; iki",
-                    "><s p=\"7\">Bir &amp; iki</s>"));
-            assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
-        }
+        assertPublisherInputUnchanged(PUBLISHER.replace(" p=\"7\">Bir &amp; iki",
+                "><s p=\"7\">Bir &amp; iki</s>"));
+        assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
     }
 
     @Test public void layeredSegmentedAndUnprovenPensKeepNativeFallback() throws Exception {
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            for (String unsupported : new String[]{
-                    PUBLISHER.replace("Bir &amp; iki", "<s p=\"7\">Bir</s><s p=\"8\"> iki</s>"),
-                    PUBLISHER.replace("Bir &amp; iki", "<s t=\"0\">Bir</s> iki"),
-                    PUBLISHER.replace("t=\"500\"", "t=\"0\""),
-                    PUBLISHER.replace("fo=\"190\"", "fo=\"1\""),
-                    PUBLISHER.replace("fc=\"#FFFFFF\"", "fc=\"#000000\""),
-                    PUBLISHER.replace("fs=\"3\"", "fs=\"3\" rb=\"1\""),
-                    PUBLISHER.replace("id=\"8\"", "id=\"7\""),
-                    PUBLISHER.replace("id=\"8\"", "id=\"8\" p=\"7\""),
-                    "<timedtext>",
-            }) {
-                assertPublisherInputUnchanged(PUBLISHER);
-                assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
-                assertPublisherInputUnchanged(unsupported);
-                assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
-                assertFalse(TranslatedCaptionPensPatch.preservesPublisherPens());
-            }
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        for (String unsupported : new String[]{
+                PUBLISHER.replace("Bir &amp; iki", "<s p=\"7\">Bir</s><s p=\"8\"> iki</s>"),
+                PUBLISHER.replace("Bir &amp; iki", "<s t=\"0\">Bir</s> iki"),
+                PUBLISHER.replace("t=\"500\"", "t=\"0\""),
+                PUBLISHER.replace("fo=\"190\"", "fo=\"1\""),
+                PUBLISHER.replace("fc=\"#FFFFFF\"", "fc=\"#000000\""),
+                PUBLISHER.replace("fs=\"3\"", "fs=\"3\" rb=\"1\""),
+                PUBLISHER.replace("id=\"8\"", "id=\"7\""),
+                PUBLISHER.replace("id=\"8\"", "id=\"8\" p=\"7\""),
+                "<timedtext>",
+        }) {
+            assertPublisherInputUnchanged(PUBLISHER);
+            assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
+            assertPublisherInputUnchanged(unsupported);
+            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
+            assertFalse(TranslatedCaptionPensPatch.preservesPublisherPens());
         }
     }
 
     @Test public void publisherPensDoNotCarryOverToOtherParserPaths() throws Exception {
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            assertPublisherInputUnchanged(PUBLISHER);
-            assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
-            var input = new ByteArrayInputStream(PUBLISHER.getBytes(StandardCharsets.UTF_8));
-            TranslatedCaptionPensPatch.repairPublisherInput(input).close();
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        assertPublisherInputUnchanged(PUBLISHER);
+        assertEquals(7, TranslatedCaptionPensPatch.getPenId(7));
+        var input = new ByteArrayInputStream(PUBLISHER.getBytes(StandardCharsets.UTF_8));
+        TranslatedCaptionPensPatch.repairPublisherInput(input).close();
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
 
-            assertPublisherInputUnchanged(PUBLISHER);
-            TranslatedCaptionPensPatch.setParsedRequest(new Request(new Track("ta.en.tr")));
-            assertPublisherInputUnchanged(PUBLISHER);
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
-        }
+        assertPublisherInputUnchanged(PUBLISHER);
+        TranslatedCaptionPensPatch.setParsedRequest(new Request(new Track("ta.en.tr")));
+        assertPublisherInputUnchanged(PUBLISHER);
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
     }
 
     private static void assertPublisherInputUnchanged(String xml) throws Exception {
@@ -212,17 +201,13 @@ public class TranslatedCaptionPensPatchTest extends CaptionsEnabledTest {
     }
 
     @Test public void uninstalledPublisherBridgeKeepsNativePenFallback() throws Exception {
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            try (var stream = TranslatedCaptionPensPatch.repairPublisherInput(
-                    new ByteArrayInputStream(PUBLISHER.getBytes(StandardCharsets.UTF_8)))) {
-                assertArrayEquals(PUBLISHER.getBytes(StandardCharsets.UTF_8), stream.readAllBytes());
-            }
-            assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
-            assertFalse(TranslatedCaptionPensPatch.preservesPublisherPens());
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        try (var stream = TranslatedCaptionPensPatch.repairPublisherInput(
+                new ByteArrayInputStream(PUBLISHER.getBytes(StandardCharsets.UTF_8)))) {
+            assertArrayEquals(PUBLISHER.getBytes(StandardCharsets.UTF_8), stream.readAllBytes());
         }
+        assertEquals(DEFAULT_PEN, TranslatedCaptionPensPatch.getPenId(7));
+        assertFalse(TranslatedCaptionPensPatch.preservesPublisherPens());
     }
 
     private static void awaitQuietly(CountDownLatch latch) {
@@ -247,11 +232,7 @@ public class TranslatedCaptionPensPatchTest extends CaptionsEnabledTest {
     @Test public void explicitWhiteDoesNotChangeTheTranslatedPenFallback() throws Exception {
         var attributes = new org.xml.sax.helpers.AttributesImpl();
         attributes.addAttribute("", "fc", "fc", "CDATA", "#FFFFFF");
-        try {
-            TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
-            assertEquals("#FFFFFF", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
-        } finally {
-            TranslatedCaptionPensPatch.setParsedRequest(null);
-        }
+        TranslatedCaptionPensPatch.setParsedRequest(TRANSLATED);
+        assertEquals("#FFFFFF", TranslatedCaptionPensPatch.explicitForegroundColor("#FFFFFF", attributes));
     }
 }

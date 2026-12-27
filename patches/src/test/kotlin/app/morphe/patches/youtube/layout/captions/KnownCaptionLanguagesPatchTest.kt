@@ -17,11 +17,14 @@ import app.morphe.patcher.methodCall
 import app.morphe.patcher.patch.patch
 import app.morphe.patcher.string
 import app.morphe.patcher.util.p0Register
+import app.morphe.patcher.util.registersUsed
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
+import app.morphe.patches.youtube.misc.playservice.is_21_50_or_greater
 import app.morphe.patches.youtube.shared.StartVideoInformerFingerprint
 import app.morphe.patches.youtube.video.information.PlayerInitFingerprint
 import com.android.tools.smali.dexlib2.AccessFlags
 import com.android.tools.smali.dexlib2.Opcode
+import com.android.tools.smali.dexlib2.builder.instruction.BuilderInstruction21t
 import com.android.tools.smali.dexlib2.iface.ExceptionHandler
 import com.android.tools.smali.dexlib2.iface.TryBlock
 import com.android.tools.smali.dexlib2.iface.instruction.Instruction
@@ -62,15 +65,16 @@ class KnownCaptionLanguagesPatchTest {
             if (entry.opcode !in setOf(Opcode.MOVE_OBJECT, Opcode.MOVE_OBJECT_FROM16, Opcode.MOVE_OBJECT_16)
                 || entry.registerB != p0 || entry.registerA != receiver) return false
         }
-        val tail = code.indices.firstOrNull { index ->
+        val firstWrite = code.indices.firstOrNull { index ->
             val op = code[index]
             if ((usesCopy && index == 0) || !op.opcode.setsRegister()) return@firstOrNull false
             val dest = (op as OneRegisterInstruction).registerA
             dest == receiver || dest == p0 || (op.opcode.setsWideRegister() && (dest + 1 == receiver || dest + 1 == p0))
         } ?: return true
-        if (tail <= hook) return false
-        // Every path is inside the clean prefix until the first possible overwrite. Once in the
-        // tail, no branch or exception edge can reenter that prefix and execute the hook again.
+        if (firstWrite <= hook) return false
+        // Registers can be reused after the hook. Check every later edge, including those
+        // before the first write, so an indirect jump cannot reach the hook with a stale value.
+        val tail = hook + 1
         val pc = code.runningFold(0) { address, instruction -> address + instruction.codeUnits }
         if (handlers.any { it.startCodeAddress + it.codeUnitCount > pc[tail]
                     && it.exceptionHandlers.any { handler -> handler.handlerCodeAddress < pc[tail] } }) return false
@@ -101,7 +105,11 @@ class KnownCaptionLanguagesPatchTest {
         assertFalse(receivesSink(listOf(copy, write, hook), 31, 2, 2))
         assertFalse(receivesSink(listOf(copy, wide, hook), 31, 2, 2))
         assertTrue(receivesSink(listOf(copy, hook, write, ImmutableInstruction10x(Opcode.RETURN_VOID)), 31, 2, 1))
-        assertFalse(receivesSink(listOf(copy, hook, write, ImmutableInstruction10t(Opcode.GOTO, -2)), 31, 2, 1))
+        val back = ImmutableInstruction10t(Opcode.GOTO, -2)
+        assertFalse(receivesSink(listOf(copy, hook, write, back), 31, 2, 1))
+        // In 21.40, a backward jump stays entirely after the audio write hook.
+        assertTrue(receivesSink(listOf(copy, hook, ImmutableInstruction10x(Opcode.NOP), write, back), 31, 2, 1))
+        assertFalse(receivesSink(listOf(copy, hook, ImmutableInstruction10t(Opcode.GOTO, -1), write, back), 31, 2, 1))
         val catchInPrefix = ImmutableTryBlock(3, 1, listOf(ImmutableExceptionHandler(null, 2)))
         assertFalse(receivesSink(listOf(copy, hook, write), 31, 2, 1, listOf(catchInPrefix)))
     }
@@ -167,14 +175,15 @@ class KnownCaptionLanguagesPatchTest {
 
                 val ready = StartVideoInformerFingerprint.method
                 val readyCall = ready.implementation!!.instructions.single { instruction ->
-                    val target = (instruction as? ReferenceInstruction)?.reference as? MethodReference
-                    target?.definingClass?.endsWith("/AutoCaptionsPatch;") == true && target.name == "videoInformationLoaded"
+                    (instruction as? ReferenceInstruction)?.reference.toString() ==
+                            "Lapp/morphe/extension/youtube/patches/captions/AutoCaptionsPatch;->videoInformationLoaded(Ljava/lang/Object;)V"
                 }
                 val formal = ready.parameters.withIndex().single { it.value.type in controller.interfaces }
-                val ownerRegister = ready.p0Register + MethodUtil.getParameterRegisterCount(ready.parameterTypes.take(formal.index), false)
-                assertEquals(Opcode.INVOKE_STATIC_RANGE, readyCall.opcode)
-                assertEquals(ownerRegister, (readyCall as RegisterRangeInstruction).startRegister)
-                assertEquals(1, readyCall.registerCount)
+                val ownerRegister = ready.p0Register + MethodUtil.getParameterRegisterCount(
+                    ready.parameterTypes.take(formal.index), MethodUtil.isStatic(ready)
+                )
+                assertTrue(readyCall.opcode == Opcode.INVOKE_STATIC || readyCall.opcode == Opcode.INVOKE_STATIC_RANGE)
+                assertEquals(ownerRegister, readyCall.registersUsed.single())
 
                 val audioWrite = Fingerprint(
                     returnType = "V",
@@ -182,7 +191,6 @@ class KnownCaptionLanguagesPatchTest {
                 )
                 val hook = audioWrite.instructionMatches.single()
                 assertTrue(Fingerprint(name = "patch_dispatchCaptionEvent").matchAll().isNotEmpty())
-                assertTrue(Fingerprint(name = "patch_tagSabrCaptionAudioFormat").matchAll().isNotEmpty())
                 println("Known languages native hooks resolved on ${app.morphe.patcher.patch.packageMetadata.versionName}")
                 val instructions = audioWrite.method.implementation!!.instructions.toList()
                 val call = hook.getInstruction<FiveRegisterInstruction>()
@@ -234,6 +242,30 @@ class KnownCaptionLanguagesPatchTest {
                 val format = sabrCode.take(sabrWrite.index).mapNotNull {
                     (it as? ReferenceInstruction)?.reference as? FieldReference
                 }.single { it.name == "patch_sabrCaptionFormat" }
+                for (helper in listOf("patch_tagSabrCaptionAudioFormat", "patch_initSabrCaptionFormat",
+                    "patch_copySabrCaptionFormat")) {
+                    val code = Fingerprint(name = helper).method.implementation!!.instructions
+                    assertEquals(CAPTIONS_ACTIVE, (code.first() as ReferenceInstruction).reference.toString())
+                    assertEquals(Opcode.IF_EQZ, code[1].opcode)
+                    assertEquals(code.drop(1).dropLast(1).sumOf { it.codeUnits }, (code[1] as OffsetInstruction).codeOffset)
+                    assertEquals(Opcode.RETURN_VOID, code.last().opcode)
+                }
+                val equality = Fingerprint(
+                    definingClass = format.definingClass,
+                    name = "equals",
+                    filters = listOf(
+                        fieldAccess(smali = CAPTIONS_ACTIVE, opcode = Opcode.SGET_BOOLEAN),
+                        fieldAccess(reference = format, opcode = Opcode.IGET_OBJECT, location = MatchAfterWithin(2)),
+                        fieldAccess(opcode = Opcode.IGET, definingClass = "this", type = "I"),
+                    ),
+                )
+                val guard = equality.instructionMatches.first().index
+                val equalityCode = equality.method.implementation!!.instructions
+                val bypass = equalityCode[guard + 1] as BuilderInstruction21t
+                assertEquals(Opcode.IF_EQZ, bypass.opcode)
+                assertEquals((equalityCode[guard] as OneRegisterInstruction).registerA, bypass.registerA)
+                assertEquals(Opcode.NOP, equalityCode[bypass.target.location.index].opcode)
+                assertEquals(equality.instructionMatches.last().index, bypass.target.location.index + 1)
                 assertTrue(Fingerprint(
                     returnType = "V",
                     filters = listOf(fieldAccess(reference = format, opcode = Opcode.IPUT_OBJECT)),
@@ -344,9 +376,24 @@ class KnownCaptionLanguagesPatchTest {
                 }
                 val nativeOwnerResolver = ownerCode.first { it.opcode == Opcode.INVOKE_STATIC }
                 val ownerReference = (nativeOwnerResolver as ReferenceInstruction).reference as MethodReference
+                // Since 21.50 the period lookup inlines the window helper. Check that it reads
+                // the same media item, resolves its tag and returns the same session field.
+                val ownerLookup = if (is_21_50_or_greater) {
+                    val helper = TimelineWindowOwnerFingerprint.originalMethod
+                    assertEquals(ownerReference, helper)
+                    val (item, tag, session) = helper.implementation!!.instructions
+                        .filterIsInstance<ReferenceInstruction>().map { it.reference }
+                    listOf(
+                        fieldAccess(reference = item as FieldReference, opcode = Opcode.IGET_OBJECT),
+                        methodCall(reference = tag as MethodReference),
+                        fieldAccess(reference = session as FieldReference, opcode = Opcode.IGET_OBJECT),
+                    )
+                } else {
+                    listOf(methodCall(reference = ownerReference))
+                }
                 assertTrue(Fingerprint(
                     returnType = ownerReference.returnType,
-                    filters = listOf(methodCall(reference = periodRef), methodCall(reference = ownerReference)),
+                    filters = listOf(methodCall(reference = periodRef)) + ownerLookup,
                 ).instructionMatches.isNotEmpty())
 
                 val remap = Fingerprint(
