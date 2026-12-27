@@ -19,8 +19,8 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.lang.ref.WeakReference;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
 import app.morphe.extension.shared.Logger;
@@ -59,11 +59,12 @@ final class CaptionSession {
 
         /**
          * Validate lifetime at each I/O boundary. Check demand between independent sends
-         * outside transport locks. Keep replies already paid for across a seek.
+         * outside transport locks. Report the source text with each early reply so a
+         * seek within the batch can display the right translation before the batch ends.
          */
         TranslationBatch translateBatch(String source, String target, List<String> texts,
                                         BooleanSupplier active, BooleanSupplier wanted,
-                                        Consumer<String> firstReady) throws IOException;
+                                        BiConsumer<String, String> ready) throws IOException;
 
         @Nullable
         String cached(String source, String target, String text);
@@ -174,7 +175,7 @@ final class CaptionSession {
 
     private final Translator translator;
     private final Executor worker;
-    private final Consumer<CaptionSession> changed, failed;
+    private final BiConsumer<CaptionSession, Publication> changed;
     private final LongSupplier clock;
     private final boolean translatePrimary, translateSecondary;
 
@@ -204,15 +205,15 @@ final class CaptionSession {
      */
     CaptionSession(List<? extends CaptionInterval> source, String sourceLanguage,
                    String primaryLanguage, @Nullable String secondaryLanguage, Translator translator,
-                   Executor worker, Consumer<CaptionSession> changed, Consumer<CaptionSession> failed,
+                   Executor worker, BiConsumer<CaptionSession, Publication> changed,
                    boolean translatePrimary, boolean translateSecondary) {
         this(source, sourceLanguage, primaryLanguage, secondaryLanguage, translator, worker,
-                changed, failed, () -> System.nanoTime() / 1_000_000L, translatePrimary, translateSecondary);
+                changed, () -> System.nanoTime() / 1_000_000L, translatePrimary, translateSecondary);
     }
 
     CaptionSession(List<? extends CaptionInterval> source, String sourceLanguage,
                    String primaryLanguage, @Nullable String secondaryLanguage, Translator translator,
-                   Executor worker, Consumer<CaptionSession> changed, Consumer<CaptionSession> failed, LongSupplier clock,
+                   Executor worker, BiConsumer<CaptionSession, Publication> changed, LongSupplier clock,
                    boolean translatePrimary, boolean translateSecondary) {
         this.source = List.copyOf(source);
         this.sourceLanguage = Objects.requireNonNull(sourceLanguage);
@@ -221,7 +222,6 @@ final class CaptionSession {
         this.translator = translator;
         this.worker = worker;
         this.changed = changed;
-        this.failed = failed;
         this.clock = clock;
         this.translatePrimary = translatePrimary;
         this.translateSecondary = translateSecondary;
@@ -410,9 +410,8 @@ final class CaptionSession {
         TranslationBatch output;
         try {
             traceProvider(target, "dispatch");
-            final int first = batch.get(positions[0]);
             output = translator.translateBatch(sourceLanguage, target, missing, this::isActive, () -> wanted(batch),
-                    value -> publishActive(first, slot, value));
+                    (text, value) -> acceptEarly(batch, slot, text, value));
             if (output.values == null || output.values.size() != missing.size())
                 throw new Failure("Incomplete caption batch", 0, false);
         } catch (Failure failure) {
@@ -448,18 +447,24 @@ final class CaptionSession {
                 }
             }
         }
-        if (showPrimary) changed.accept(this);
+        if (showPrimary) changed.accept(this, Publication.UPDATE);
         traceProvider(target, failures == null ? "accepted" : "incomplete");
         return failures;
     }
 
-    /** Publish only the live cue. The worker keeps the original fallback batch and budget. */
-    private void publishActive(int index, int slot, String value) {
+    /** A seek can land on any completed reply while the rest of the batch is in flight. */
+    private void acceptEarly(List<Integer> batch, int slot, String text, String value) {
+        boolean live = false;
         synchronized (this) {
-            if (!isActive() || CaptionInterval.indexAt(source, position) != index) return;
-            ready.computeIfAbsent(index, ignored -> new String[SLOT_COUNT])[slot] = value;
+            if (!isActive()) return;
+            for (int index : batch) {
+                var cue = source.get(index);
+                if (!cue.text().equals(text) || !missing(index, slot, ready.get(index), true)) continue;
+                ready.computeIfAbsent(index, ignored -> new String[SLOT_COUNT])[slot] = value;
+                live |= cue.start() <= position && position < cue.end();
+            }
         }
-        changed.accept(this);
+        if (live) changed.accept(this, Publication.UPDATE);
     }
 
     private void traceProvider(String target, String status) {
@@ -469,7 +474,7 @@ final class CaptionSession {
         }
     }
 
-    private enum Publication { NONE, UPDATE, FIRST_FAILURE }
+    enum Publication { NONE, UPDATE, FIRST_FAILURE }
 
     /** Keep retry accounting for prefetched cues without publishing them to the live player. */
     private synchronized Publication finishBatch(List<Integer> batch, @Nullable Failure[] primary,
@@ -550,8 +555,7 @@ final class CaptionSession {
             Failure[] secondary = translatesSecondary() ? translateSlot(batch, SECONDARY_SLOT) : null;
             Publication result = finishBatch(batch, primary, secondary, false);
             if (!isActive()) return;
-            if (result != Publication.NONE) changed.accept(this);
-            if (result == Publication.FIRST_FAILURE && isActive()) failed.accept(this);
+            if (result != Publication.NONE) changed.accept(this, result);
         }
     }
 

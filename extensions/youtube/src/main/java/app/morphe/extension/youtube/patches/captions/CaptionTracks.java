@@ -70,7 +70,7 @@ public final class CaptionTracks {
 
     // A pending replacement must not keep an evicted timeline's source alive.
     static final class AcceptedSource {
-        NativeRequest origin;
+        final NativeRequest origin;
         final WeakReference<Captured> source;
         @Nullable CaptionBlockTranslator.Source translation;
         final List<WeakReference<StableCaptionBlocks.State>> states = new ArrayList<>();
@@ -335,8 +335,7 @@ public final class CaptionTracks {
     }
 
     private static boolean ownsSource(StableCaptionBlocks.State state) {
-        return state.captured != null && acceptedSource != null
-                && acceptedSource.matches(state.nativeRequest, state.captured);
+        return acceptedSource != null && acceptedSource.matches(state.nativeRequest, state.captured);
     }
 
     @Nullable
@@ -890,7 +889,7 @@ public final class CaptionTracks {
             if (installedSelection == null || !installedSelection.owner.catalog.matches(manager) || !isCurrent(selected)) return true;
             handler = selectedHandler();
             next = resolveDelivery(installedSelection);
-            translationChanged(activeTranslation());
+            translationChanged(activeTranslation(), CaptionSession.Publication.UPDATE);
         }
         // A cached source may not generate another selection callback.
         startUploads(handler, next);
@@ -1187,7 +1186,7 @@ public final class CaptionTracks {
                 document.translation = CaptionBlockTranslator.DEFAULT.forDocument(document.origin.owner.catalog::authorized);
             document.session = new CaptionSession(source.intervals(secondary != null), track.language, primary, secondary,
                     document.translation, Utils::runOnBackgroundThread, CaptionTracks::translationChanged,
-                    CaptionTracks::translationFailed, !firstUploaded, !secondUploaded);
+                    !firstUploaded, !secondUploaded);
         }
         if (CaptionWidthTrace.enabled()) CaptionWidthTrace.log("diag-session",
                 "session=" + CaptionWidthTrace.id(document.session)
@@ -1210,29 +1209,21 @@ public final class CaptionTracks {
         return verifiedLanguage ? CaptionLanguage.secondaryTranslationTarget(original, Locale.ROOT) : null;
     }
 
-    private static void translationChanged(@Nullable CaptionSession source) {
+    private static void translationChanged(@Nullable CaptionSession source, CaptionSession.Publication change) {
         if (source == null) return;
         var origin = source.weakSelf;
-        Utils.runOnMainThread(() -> {
-            synchronized (CaptionTracks.class) {
-                CaptionSession current = activeTranslation();
-                if (current == null || origin.get() != current || !acceptedSource.origin.confirmCurrent()) return;
-                acceptedSource.redraw();
-                controlsChanged();
-            }
-        });
+        Utils.runOnMainThread(() -> publishTranslation(origin.get(), change));
     }
 
-    private static void translationFailed(CaptionSession source) {
-        var origin = source.weakSelf;
-        Utils.runOnMainThread(() -> {
-            synchronized (CaptionTracks.class) {
-                CaptionSession current = activeTranslation();
-                if (current == null || origin.get() != current || nativeRequest == null || !nativeRequest.confirmCurrent()) return;
-                controlsChanged();
-                if (current.translatesPrimary()) Utils.showToastShort(StringRef.str("morphe_caption_block_translation_failed"));
-            }
-        });
+    static synchronized void publishTranslation(@Nullable CaptionSession source, CaptionSession.Publication change) {
+        if (source == null || source != activeTranslation()) return;
+        // A native getter can replace the document or its outputs without replacing the request.
+        if (!acceptedSource.origin.confirmCurrent() || source != activeTranslation()) return;
+        acceptedSource.redraw();
+        controlsChanged();
+        if (change == CaptionSession.Publication.FIRST_FAILURE && source.translatesPrimary() && source.isActive()) {
+            Utils.showToastShort(StringRef.str("morphe_caption_block_translation_failed"));
+        }
     }
 
     /** Resolve at the native selection boundary. Provider keys never identify a native edition. */

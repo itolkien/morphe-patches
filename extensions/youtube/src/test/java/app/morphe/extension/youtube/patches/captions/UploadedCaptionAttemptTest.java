@@ -176,6 +176,13 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         return () -> track;
     }
 
+    private TranslatedCaptionPensPatch.CaptionRequestInterface bindEnglishWithGermanTranslation() {
+        var input = request(english);
+        CaptionTracks.bindNativeRequest(handler, input);
+        CaptionTracks.installDelivery("en", "de", true, null, null);
+        return input;
+    }
+
     private static StableCaptionBlocks.Timeline timeline(AtomicInteger reads) {
         var type = StableCaptionBlocks.Timeline.class;
         return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
@@ -367,9 +374,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void lossDuringReselectionDoesNotWaitForAnotherFrameToRetireTranslation() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -429,6 +434,48 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         }
     }
 
+    private static void finishCapture(Object job, List<CaptionInterval.Text> result) throws Exception {
+        var finish = CaptionTracks.class.getDeclaredMethod("finishCapture", job.getClass(), List.class);
+        finish.setAccessible(true);
+        finish.invoke(null, job, result);
+    }
+
+    @Test public void lateCaptureCannotReplaceANewerDocumentForTheSameRequest() throws Exception {
+        var input = bindEnglishWithGermanTranslation();
+        field("captureRunning").set(null, true);
+        var older = new Source(List.of(0L, 2000L));
+        CaptionTracks.bindNativeResult(handler, input, older);
+        Object job = field("latestCapture").get(null);
+        assertNotNull(job);
+
+        var ready = accept(input, english);
+        var session = CaptionTracks.currentTranslation(ready, ready.nativeRequest);
+        assertNotNull(session);
+        finishCapture(job, List.of(new CaptionInterval.Text(0, 2000, "earlier")));
+        assertSame(session, CaptionTracks.currentTranslation(ready, ready.nativeRequest));
+        assertNull(older.patch_getBlockState());
+    }
+
+    @Test public void publishingAResultCannotRedrawADocumentInstalledDuringValidation() throws Exception {
+        var input = bindEnglishWithGermanTranslation();
+        var previous = accept(input, english);
+        var source = CaptionTracks.currentTranslation(previous, previous.nativeRequest);
+        assertNotNull(source);
+        var updates = new AtomicInteger();
+        Runnable listener = updates::incrementAndGet;
+        try {
+            onCatalogRead = () -> {
+                accept(input, english);
+                CaptionTracks.observeControls(listener, true);
+            };
+            CaptionTracks.publishTranslation(source, CaptionSession.Publication.UPDATE);
+            assertFalse(source.isActive());
+            assertEquals(0, updates.get());
+        } finally {
+            CaptionTracks.observeControls(listener, false);
+        }
+    }
+
     @Test public void styledCompanionWaitsForUsablePrimaryThroughCaptureAndReload() throws Exception {
         var input = request(english);
         CaptionTracks.bindNativeRequest(handler, input);
@@ -450,9 +497,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
             var result = NativeCaptionSource.read(primary, () -> true);
             assertEquals(oversized, result == null);
             int before = reloads;
-            var finish = CaptionTracks.class.getDeclaredMethod("finishCapture", job.getClass(), List.class);
-            finish.setAccessible(true);
-            finish.invoke(null, job, result);
+            finishCapture(job, result);
             assertNull(field("latestCapture").get(null));
             assertEquals(primary.patch_getOriginalCaptions(1100), StableCaptionBlocks.present(pending, 1100));
             assertEquals(before + (oversized ? 0 : 1), reloads);
@@ -537,9 +582,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void observingCatalogReplacementRevokesQueuedProviderWorkBeforeNextRequest() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var origin = state.nativeRequest;
         assertNotNull(CaptionTracks.currentTranslation(state, origin));
@@ -569,9 +612,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void aRejectedNativeResultMustRevokeItsOwnLiveWork() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -581,9 +622,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void losingTheSessionBetweenCuesAlsoStopsItsProvider() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -593,9 +632,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void priorRequestCannotSurviveFailureToBindItsReplacement() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -634,9 +671,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void missingExportHintDoesNotKeepAReplacedCatalogSending() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -654,9 +689,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void releasedManagerCannotKeepProviderAuthorizationOrEscapeIntoDispatch() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -681,9 +714,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void anInlineReplacementCannotSupplyActionsToAnOldMenu() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var old = accept(input, english).nativeRequest;
         var newer = request(english);
         onCatalogRead = () -> {

@@ -30,8 +30,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
-import java.util.function.Consumer;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.Utils;
@@ -157,11 +157,11 @@ final class CaptionBlockTranslator {
         @Override
         public CaptionSession.TranslationBatch translateBatch(String source, String target, List<String> texts,
                                                               BooleanSupplier active, BooleanSupplier wanted,
-                                                              Consumer<String> firstReady) throws IOException {
+                                                              BiConsumer<String, String> ready) throws IOException {
             var results = cache;
             if (results == null) throw new CancellationException("Caption source retired");
             return CaptionBlockTranslator.this.translateBatch(this, results, source, target, texts,
-                    () -> isCurrent() && active.getAsBoolean(), wanted, firstReady);
+                    () -> isCurrent() && active.getAsBoolean(), wanted, ready);
         }
 
         @Override
@@ -179,7 +179,7 @@ final class CaptionBlockTranslator {
     private CaptionSession.TranslationBatch translateBatch(Source document, Map<TranslationKey, String> cache, String sourceLanguage,
                                                            String targetLanguage, List<String> sourceTexts,
                                                            BooleanSupplier active, BooleanSupplier wanted,
-                                                           Consumer<String> firstReady) throws IOException {
+                                                           BiConsumer<String, String> ready) throws IOException {
         checkActive(active);
         String source = language(sourceLanguage);
         String target = language(targetLanguage);
@@ -208,7 +208,7 @@ final class CaptionBlockTranslator {
                 Collections.unmodifiableList(result), null);
 
         final long deadline = clock.millis() + BUDGET_MS;
-        if (result.get(0) != null) firstReady.accept(result.get(0));
+        if (result.get(0) != null) ready.accept(texts.get(0), result.get(0));
         final long primaryDeadline = Math.min(deadline, clock.millis() + BUDGET_MS / 2);
         String[] translated = new String[missing.size()];
         Failure[] failures = new Failure[missing.size()];
@@ -222,9 +222,9 @@ final class CaptionBlockTranslator {
             String text = missing.get(i);
             try {
                 translated[i] = google(source, target, text, primaryDeadline, active);
-                if (i == 0 && result.get(0) == null && missing.size() > 1) {
+                if (i + 1 < missing.size() || !fallbackTexts.isEmpty()) {
                     checkActive(active);
-                    firstReady.accept(translated[i]);
+                    ready.accept(text, translated[i]);
                 }
             } catch (IOException ex) {
                 failures[i] = failure(ex);
