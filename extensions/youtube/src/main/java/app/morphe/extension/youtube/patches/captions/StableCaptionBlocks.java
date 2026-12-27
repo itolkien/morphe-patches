@@ -156,11 +156,11 @@ public final class StableCaptionBlocks {
         private final int language;
 
         Frame(State state, long time, long key) {
-            this(state, time, key, -1, false);
+            this(state, state.nativeRequest, time, key, false);
         }
 
-        Frame(State state, long time, long key, int language, boolean nativeStyle) {
-            this(state, state.nativeRequest, time, key, language, nativeStyle);
+        Frame(State state, @Nullable CaptionTracks.NativeRequest origin, long time, long key, boolean gap) {
+            this(state, origin, time, key, -1, false, gap);
         }
 
         Frame(State state, @Nullable CaptionTracks.NativeRequest origin, long time, long key,
@@ -542,7 +542,7 @@ public final class StableCaptionBlocks {
             traceFrame(timeline, state, policy == null ? "no-policy" : "multiple-native-cues");
             return original;
         }
-        Frame frame = new Frame(state, origin, time, Long.MIN_VALUE, -1, false);
+        Frame frame = new Frame(state, origin, time, Long.MIN_VALUE, false);
         final boolean blocks = frame.usesBlockLayout();
         // Native sampling can run ahead on a worker. Only the UI sample drives provider demand.
         if (session != null && time >= 0 && Utils.isCurrentlyOnMainThread())
@@ -555,7 +555,7 @@ public final class StableCaptionBlocks {
                 if (!(candidate instanceof Cue cue)) continue;
                 CharSequence text = cue.patch_getOriginalCaptionVisible();
                 if (Utils.isNotEmpty(text)) {
-                    Object copy = cue.patch_copyBlockFrame(new Frame(state, origin, time, time, -1, false));
+                    Object copy = cue.patch_copyBlockFrame(new Frame(state, origin, time, time, false));
                     traceFrame(timeline, state, copy == null ? "copy-failed" : "overlay-frame");
                     return copy == null ? original : Collections.singletonList(copy);
                 }
@@ -573,7 +573,7 @@ public final class StableCaptionBlocks {
             // Providers still need a distinct binding when identical text occurs in consecutive
             // source intervals. The key never substitutes text or changes the host sample.
             Object copy = cue.patch_copyBlockFrame(session == null ? frame
-                    : new Frame(state, origin, time, policy.templateTime(time), -1, false));
+                    : new Frame(state, origin, time, policy.templateTime(time), false));
             return copy == null || copy == cue ? original : Collections.singletonList(copy);
         }
         final boolean empty = blocks && (original.isEmpty() || original.size() == 1
@@ -604,7 +604,7 @@ public final class StableCaptionBlocks {
         if (blocks && session == null && !NativeCaptionFormatting.ordinary(cue)) return original;
         Object copy =
                 cue.patch_copyBlockFrame(
-                        blocks ? new Frame(state, origin, time, template, -1, false, gap) : frame);
+                        blocks ? new Frame(state, origin, time, template, gap) : frame);
         traceFrame(timeline, state, copy == null ? "copy-failed" : blocks ? "stable-frame" : "plain-frame");
         return copy == null ? original : Collections.singletonList(copy);
     }

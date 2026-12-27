@@ -119,22 +119,27 @@ final class StableCaptionBlockPolicy {
         rows[rows.length - 1] = atoms.size();
         characters = new int[atoms.size() + 1];
         cuts = new byte[atoms.size() + 1];
-        int[] offsets = new int[atoms.size()];
         StringBuilder text = new StringBuilder();
         for (int i = 0; i < atoms.size(); i++) {
             String raw = atoms.get(i).text;
-            offsets[i] = text.length() + raw.length() - raw.stripLeading().length();
             text.append(raw);
-            characters[i + 1] =
-                    characters[i] + atoms.get(i).text.codePointCount(0, atoms.get(i).text.length());
+            characters[i + 1] = characters[i] + raw.codePointCount(0, raw.length());
         }
         BreakIterator lines = BreakIterator.getLineInstance(Locale.ROOT);
         lines.setText(text.toString());
         cuts[0] = cuts[atoms.size()] = WORD;
+        // Atom starts are nondecreasing UTF-16 offsets. Walk the line breaks once, keeping
+        // an equal boundary for the next atom instead of searching backwards at every word.
+        int boundary = lines.first();
+        int start = 0;
         for (int i = 1; i < atoms.size(); i++) {
             Atom atom = atoms.get(i);
-            final int at = offsets[i];
-            if (!atom.barrierBefore && !(lines.isBoundary(at) && canStartBlock(atom.text))) continue;
+            start += atoms.get(i - 1).text.length();
+            final int at = start + atom.text.length() - atom.text.stripLeading().length();
+            if (!atom.barrierBefore) {
+                while (boundary != BreakIterator.DONE && boundary < at) boundary = lines.next();
+                if (boundary != at || !canStartBlock(atom.text)) continue;
+            }
             if (at + 2 <= text.length() && text.charAt(at) == '>' && text.charAt(at + 1) == '>'
                     && (at + 2 == text.length() || Character.isWhitespace(text.charAt(at + 2)))) cuts[i] = SPEAKER;
             else if (afterSpeakerMarker(text, at)) cuts[i] = AFTER_SPEAKER;

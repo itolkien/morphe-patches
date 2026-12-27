@@ -21,7 +21,7 @@ public class NativeCaptionPlacementTest {
     @Test
     public void onlyGeneratedUnstyledFramesCanUseDefaultBlockPlacement() {
         var publisher = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(false), 0, 0);
-        var nativeStyled = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(true), 0, 0, 0, true);
+        var nativeStyled = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(true), null, 0, 0, 0, true);
         assertFalse(publisher.usesDefaultBlockPlacement());
         assertFalse(nativeStyled.usesDefaultBlockPlacement());
     }
