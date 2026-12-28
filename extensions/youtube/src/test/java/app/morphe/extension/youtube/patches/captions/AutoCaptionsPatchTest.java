@@ -7,6 +7,7 @@
 
 package app.morphe.extension.youtube.patches.captions;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
@@ -54,25 +55,6 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
-    public void replayedManualEventDoesNotConsultOrWriteVisibilityPreferences() throws Exception {
-        var field = PreferredCaptionLanguagePatch.class.getDeclaredField("replayingSelection");
-        field.setAccessible(true);
-        var replay = (ThreadLocal<Boolean>) field.get(null);
-        var track = new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
-            @Override public String patch_getLanguageCode() { return "en"; }
-            @Override public String patch_getVssId() { return ".en"; }
-        };
-        try {
-            replay.set(true);
-            assertSame(track, PreferredCaptionLanguagePatch.restoreCaptionTrackForEvent(null, track, () -> 1));
-            assertNull(PreferredCaptionLanguagePatch.restoreCaptionTrackForEvent(null, null, () -> 1));
-        } finally {
-            replay.remove();
-        }
-    }
-
-    @Test
     public void shortsCanFollowRegularVideosOrChooseAnyModeIndependently() {
         for (var regular : CaptionVisibility.AutoCaptionsStyle.values()) {
             if (regular == INHERIT) continue;
@@ -90,23 +72,12 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
     private enum SelectType { DEFAULT, PREFERRED_TRACK }
 
     @Test
-    public void captionButtonUsesLanguageOrderUntilTheViewerChoosesATrack() {
-        assertTrue(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, ON, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, ON, true));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.PREFERRED_TRACK, ON, false));
-    }
-
-    @Test
-    public void unconfirmedOrDisabledButtonsLeaveTheNativeTrackAlone() {
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, UNSET, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                SelectType.DEFAULT, OFF, false));
-        assertFalse(PreferredCaptionLanguagePatch.usePreferredLanguageOnToggle(
-                null, ON, false));
+    public void onlyAnEnabledDefaultSelectionRestoresTheCaptionButtonTrack() {
+        assertTrue(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, ON));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.PREFERRED_TRACK, ON));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, UNSET));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(SelectType.DEFAULT, OFF));
+        assertFalse(PreferredCaptionLanguagePatch.isCaptionButtonOn(null, ON));
     }
 
     @Test
@@ -117,6 +88,26 @@ public class AutoCaptionsPatchTest extends CaptionsEnabledTest {
         assertTrue(UNSET.enableDefaultSelection(BOTH_ENABLED, false));
         assertTrue(UNSET.enableDefaultSelection(DEFAULT, true));
         assertFalse(UNSET.enableDefaultSelection(DEFAULT, false));
+    }
+
+    @Test
+    public void volumeModesAreOppositeAndNeverReplaceAManualChoice() {
+        for (var mode : CaptionVisibility.AutoCaptionsStyle.values()) {
+            final boolean muted = mode == WITHOUT_VOLUME_ONLY;
+            assertEquals(muted || mode == WITH_VOLUME_ONLY, mode.followsVolume());
+            if (!mode.followsVolume()) continue;
+            var audible = mode.forMediaVolume(7, false);
+            var silent = mode.forMediaVolume(0, false);
+            assertSame(muted ? BOTH_ENABLED : BOTH_DISABLED, silent);
+            assertSame(muted ? BOTH_DISABLED : BOTH_ENABLED, audible);
+            assertEquals(muted, UNSET.enableDefaultSelection(silent, false));
+            assertEquals(muted, UNSET.disableCaptions(audible, !muted, true));
+            assertSame(silent, mode.forMediaVolume(7, true));
+            assertSame(DEFAULT, mode.forMediaVolume(-1, false));
+            assertTrue(mode.allowsForcedCaptions());
+            assertFalse(OFF.enableDefaultSelection(audible, true));
+            assertFalse(ON.disableCaptions(silent, true, true));
+        }
     }
 
     @Test

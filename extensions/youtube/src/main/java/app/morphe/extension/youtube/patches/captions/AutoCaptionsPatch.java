@@ -13,21 +13,31 @@ package app.morphe.extension.youtube.patches.captions;
 
 import static app.morphe.extension.youtube.patches.captions.CaptionVisibility.SELECTION_REASON_TRACKS_LOADED;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioManager;
 import android.os.SystemClock;
 import android.view.View;
+import android.view.ViewGroup;
 
 import androidx.annotation.Nullable;
 
 import java.util.concurrent.atomic.AtomicLong;
 
 import app.morphe.extension.shared.Logger;
+import app.morphe.extension.shared.Utils;
 import app.morphe.extension.shared.ui.ViewParents;
+import app.morphe.extension.youtube.patches.VersionCheckPatch;
 import app.morphe.extension.youtube.patches.VideoInformation;
 import app.morphe.extension.youtube.patches.captions.CaptionVisibility.AutoCaptionsStyle;
 import app.morphe.extension.youtube.patches.captions.CaptionVisibility.ManualVisibility;
 import app.morphe.extension.youtube.patches.captions.PreferredCaptionLanguagePatch.SubtitleManagerInterface;
 import app.morphe.extension.youtube.settings.Settings;
 import app.morphe.extension.youtube.shared.PlayerType;
+import app.morphe.extension.youtube.shared.ShortsPlayerState;
+import app.morphe.extension.youtube.shared.VideoState;
 
 @SuppressWarnings("unused")
 public class AutoCaptionsPatch {
@@ -88,6 +98,146 @@ public class AutoCaptionsPatch {
         return shorts ? Settings.SHORTS_AUTO_CAPTIONS_STYLE.get().resolve(regular) : regular;
     }
 
+    private static AutoCaptionsStyle selectionStyle(SubtitleManagerInterface manager, AutoCaptionsStyle mode) {
+        if (!mode.followsVolume() || !hasCaptionScope(manager)) return mode;
+        Utils.runOnMainThreadNowOrLater(VolumeListener::refresh);
+        return VolumeListener.read(mode);
+    }
+
+    // A Short can install its catalog before its player has a published video ID.
+    // Retry the pending decision once ownership can be verified, even without a PLAYING event.
+    static void onCaptionVideoId() {
+        if (CaptionsActive.captions() && VersionCheckPatch.IS_21_30_OR_GREATER
+                && VideoInformation.isShortsPlayerInFront() && style(true).followsVolume()) {
+            Utils.runOnMainThread(VolumeListener::update);
+        }
+    }
+
+    @Nullable private static volatile AudioManager audio;
+
+    /** Called on the main thread after both modes are saved. Keep unused observers lazy. */
+    public static void onVisibilitySettingsChanged() {
+        if (!CaptionsActive.captions() || !VersionCheckPatch.IS_21_30_OR_GREATER) return;
+        if (audio == null && !shouldFollowVolume()) return;
+        VolumeListener.playerChanged();
+        // Settings can detach the Watch host. The next layout must read the live volume again.
+        if (audio != null && VolumeListener.last == AutoCaptionsStyle.DEFAULT) {
+            pendingLayout = VolumeListener.read(style(VideoInformation.isShortsPlayerInFront()));
+        }
+    }
+
+    private static AutoCaptionsStyle pendingLayout = AutoCaptionsStyle.DEFAULT;
+
+    static void onCaptionLayout(ViewGroup viewport) {
+        if (pendingLayout == AutoCaptionsStyle.DEFAULT || !viewport.isAttachedToWindow()) return;
+        // An empty presenter can enable captions, but clearing it before YouTube restores
+        // its rows leaves the old subtitles running with no selected track.
+        if (pendingLayout == AutoCaptionsStyle.BOTH_DISABLED && viewport.getChildCount() == 0) return;
+        pendingLayout = AutoCaptionsStyle.DEFAULT;
+        Utils.runOnMainThread(VolumeListener::update);
+    }
+
+    private static boolean shouldFollowVolume() {
+        final boolean shorts = VideoInformation.isShortsPlayerInFront();
+        return (shorts || !PlayerType.getCurrent().isNoneOrHidden()) && style(shorts).followsVolume();
+    }
+
+    // A background Watch player can survive a Short without a new track selection.
+    // Reconcile on return even if the last volume event belonged to another player.
+    private static final class VolumeListener extends BroadcastReceiver {
+        private static final VolumeListener listener = new VolumeListener();
+        // Suppress repeated broadcasts (e.g. 7 to 8). A player transition always rechecks visibility.
+        private static AutoCaptionsStyle last = AutoCaptionsStyle.DEFAULT;
+
+        static {
+            PlayerType.getOnChange().addObserver(ignored -> Utils.runOnMainThread(VolumeListener::playerChanged));
+            ShortsPlayerState.getOnChange().addObserver(ignored -> Utils.runOnMainThread(VolumeListener::playerChanged));
+            VideoState.getOnChange().addObserver(state -> {
+                if (state == VideoState.PLAYING && audio != null) Utils.runOnMainThread(VolumeListener::update);
+            });
+        }
+
+        private static AutoCaptionsStyle read(AutoCaptionsStyle mode) {
+            var service = audio;
+            if (service == null) return AutoCaptionsStyle.DEFAULT;
+            try {
+                var current = mode.forMediaVolume(service.getStreamVolume(AudioManager.STREAM_MUSIC),
+                        service.isStreamMute(AudioManager.STREAM_MUSIC));
+                if (current != AutoCaptionsStyle.DEFAULT) return current;
+            } catch (RuntimeException ex) {
+                Logger.printException(() -> "Could not read media volume", ex);
+            }
+            // Native selection can change while the volume is unknown.
+            Utils.runOnMainThreadNowOrLater(() -> last = AutoCaptionsStyle.DEFAULT);
+            return AutoCaptionsStyle.DEFAULT;
+        }
+
+        private static void refresh() {
+            final boolean active = shouldFollowVolume();
+            if (active == (audio != null)) return;
+            var context = Utils.getContext();
+            try {
+                if (!active) {
+                    context.unregisterReceiver(listener);
+                    audio = null;
+                    last = AutoCaptionsStyle.DEFAULT;
+                    return;
+                }
+                var service = context.getSystemService(AudioManager.class);
+                if (service == null) return;
+                var filter = new IntentFilter("android.media.VOLUME_CHANGED_ACTION");
+                filter.addAction("android.media.STREAM_MUTE_CHANGED_ACTION");
+                context.registerReceiver(listener, filter);
+                audio = service;
+            } catch (RuntimeException ex) {
+                Logger.printException(() -> "Could not observe media volume", ex);
+            }
+        }
+
+        private static void playerChanged() {
+            pendingLayout = AutoCaptionsStyle.DEFAULT;
+            last = AutoCaptionsStyle.DEFAULT;
+            refresh();
+            update();
+        }
+
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            update();
+        }
+
+        private static void update() {
+            try {
+                final boolean shorts = VideoInformation.isShortsPlayerInFront();
+                var mode = style(shorts);
+                if (!mode.followsVolume()) return;
+                var current = read(mode);
+                if (current == AutoCaptionsStyle.DEFAULT || current == last) return;
+                // A returning miniplayer can reattach old rows after a clear. Defer the first
+                // decision until it resumes or expands, even if a volume broadcast arrives first.
+                if (last == AutoCaptionsStyle.DEFAULT && PlayerType.getCurrent() == PlayerType.WATCH_WHILE_MINIMIZED
+                        && !shorts && VideoState.getCurrent() == VideoState.PAUSED) return;
+                var manager = PreferredCaptionLanguagePatch.foregroundManager();
+                if (manager == null || captionScope(manager) != (shorts ? CaptionScope.SHORTS : CaptionScope.REGULAR)) return;
+                selectForVolume(manager, current == AutoCaptionsStyle.BOTH_ENABLED);
+                pendingLayout = AutoCaptionsStyle.DEFAULT;
+                last = current;
+            } catch (RuntimeException ex) {
+                Logger.printException(() -> "Could not apply caption volume change", ex);
+            }
+        }
+    }
+
+    /** Only ordinary automatic captions follow the volume. */
+    static void selectForVolume(SubtitleManagerInterface manager, boolean show) {
+        if (PreferredCaptionLanguagePatch.manualVisibility(manager) != ManualVisibility.UNSET) return;
+        var track = manager.patch_getSelectedCaptionTrack();
+        final boolean showing = PreferredCaptionLanguagePatch.canDisplayTrack(track) && !track.patch_isForcedCaption();
+        if (showing == show) return;
+        CaptionTracks.onSelectionCleared(manager);
+        manager.patch_dispatchAutomatic(null, SELECTION_REASON_TRACKS_LOADED);
+    }
+
     /**
      * The player scope is hooked in 21.30+, together with the known caption languages.
      */
@@ -143,7 +293,7 @@ public class AutoCaptionsPatch {
             CaptionScope scope = captionScope(manager);
             if (!scope.isKnown()) return nativeEnabled;
             return PreferredCaptionLanguagePatch.manualVisibility(manager)
-                    .enableDefaultSelection(style(scope == CaptionScope.SHORTS), nativeEnabled);
+                    .enableDefaultSelection(selectionStyle(manager, style(scope == CaptionScope.SHORTS)), nativeEnabled);
         } catch (Exception ex) {
             Logger.printException(() -> "enableCaptionsOnLoad failure", ex);
             return nativeEnabled;
@@ -198,8 +348,13 @@ public class AutoCaptionsPatch {
             final boolean shorts = KnownCaptionLanguages.selectionUsesShorts(dispatcher, event, scope == CaptionScope.SHORTS);
             ManualVisibility memory = PreferredCaptionLanguagePatch.manualVisibility(manager);
             final boolean startup = controller instanceof CaptionStartup player && inStartup(player, SystemClock.uptimeMillis());
-            disabled = disableAutoCaptions(original, reason, style(shorts), memory, startup);
-            return KnownCaptionLanguages.filter(disabled, dispatcher, event, track, forced,
+            var mode = style(shorts);
+            var effective = selectionStyle(manager, mode);
+            disabled = disableAutoCaptions(original, reason, effective, memory, startup);
+            // Like native mute selections, captions requested for silence must survive known audio.
+            final boolean showWhenMuted = mode == AutoCaptionsStyle.WITHOUT_VOLUME_ONLY
+                    && effective == AutoCaptionsStyle.BOTH_ENABLED;
+            return KnownCaptionLanguages.filter(disabled, dispatcher, event, track, forced || showWhenMuted,
                     reason, shorts, memory);
         } catch (Exception ex) {
             Logger.printException(() -> "disableAutoCaptionsForTrack failure", ex);
@@ -237,7 +392,14 @@ public class AutoCaptionsPatch {
     /** This flag controls the Watch mute listener. Shorts has its own subscription. */
     public static boolean enableMuteListener(boolean original) {
         if (!CaptionsActive.captions()) return original;
-        return style(false).disableMuteAutoCaptions(original);
+        try {
+            // Watch constructs its listener before we know whether the volume can be read.
+            var mode = style(false);
+            return mode.followsVolume() ? original : mode.disableMuteAutoCaptions(original);
+        } catch (RuntimeException ex) {
+            Logger.printException(() -> "enableMuteListener failure", ex);
+            return original;
+        }
     }
 
     /** Injection point before the native mute selection, including the unmute clear on Shorts. */
@@ -246,8 +408,14 @@ public class AutoCaptionsPatch {
                 || !(dispatcher instanceof SubtitleManagerInterface manager)) return false;
         try {
             CaptionScope scope = captionScope(manager);
-            return scope.isKnown() && !PreferredCaptionLanguagePatch.manualVisibility(manager)
-                    .useMuteAutoCaptions(style(scope == CaptionScope.SHORTS), true);
+            if (!scope.isKnown()) return false;
+            var mode = style(scope == CaptionScope.SHORTS);
+            if (mode.followsVolume()) {
+                // Supersede the native event only when Morphe can make the decision.
+                mode = VolumeListener.read(mode) == AutoCaptionsStyle.DEFAULT
+                        ? AutoCaptionsStyle.DEFAULT : AutoCaptionsStyle.BOTH_DISABLED;
+            }
+            return !PreferredCaptionLanguagePatch.manualVisibility(manager).useMuteAutoCaptions(mode, true);
         } catch (RuntimeException ex) {
             Logger.printException(() -> "ignoreMuteSelection failure", ex);
             return false;

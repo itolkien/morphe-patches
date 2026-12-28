@@ -305,7 +305,7 @@ public final class KnownCaptionLanguages {
     }
 
     static synchronized boolean filter(boolean baselineDisabled, Dispatcher dispatcher, Event event,
-            CaptionTrackInterface track, boolean forced, int reason, boolean shorts,
+            CaptionTrackInterface track, boolean exempt, int reason, boolean shorts,
             CaptionVisibility.ManualVisibility memory) {
         String languages = Settings.CAPTION_KNOWN_AUDIO_LANGUAGES.get();
         if (languages.isEmpty()) return baselineDisabled;
@@ -322,7 +322,7 @@ public final class KnownCaptionLanguages {
             return baselineDisabled;
         }
         Session previous = currentSession(nonce);
-        if (!eligible(baselineDisabled, forced, reason, memory)
+        if (!eligible(baselineDisabled, exempt, reason, memory)
                 || !PreferredCaptionLanguagePatch.canDisplayTrack(track)) {
             if (previous != null) previous.selection = null;
             traceDecision("native-selection", reason, memory, baselineDisabled, baselineDisabled);
@@ -443,9 +443,10 @@ public final class KnownCaptionLanguages {
         }
     }
 
-    static boolean eligible(boolean baselineDisabled, boolean forced, int reason,
+    static boolean eligible(boolean baselineDisabled, boolean exempt, int reason,
                             CaptionVisibility.ManualVisibility memory) {
-        return !baselineDisabled && !forced && (reason == 0 || reason == 2)
+        return !baselineDisabled && !exempt
+                && (reason == 0 || reason == CaptionVisibility.SELECTION_REASON_TRACKS_LOADED)
                 && memory == CaptionVisibility.ManualVisibility.UNSET;
     }
 

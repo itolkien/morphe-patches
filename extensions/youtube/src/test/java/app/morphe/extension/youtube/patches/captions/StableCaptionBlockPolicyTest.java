@@ -9,6 +9,7 @@ package app.morphe.extension.youtube.patches.captions;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertNull;
@@ -251,6 +252,8 @@ public class StableCaptionBlockPolicyTest {
         state.nativeRequest = new CaptionTracks.NativeRequest(null, new WeakReference<>(new Object()));
         var first = new StableCaptionBlocks.Frame(state, 120100, 8);
         assertEquals(first, new StableCaptionBlocks.Frame(state, 120150, 8));
+        // A borrowed window shares the template but must not revive its native text.
+        assertNotEquals(first, new StableCaptionBlocks.Frame(state, state.nativeRequest, 120150, 8, true));
 
         state.nativeRequest = new CaptionTracks.NativeRequest(null, new WeakReference<>(new Object()));
         var rebound = new StableCaptionBlocks.Frame(state, 100, 8);

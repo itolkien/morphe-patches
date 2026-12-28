@@ -21,7 +21,7 @@ public class NativeCaptionPlacementTest {
     @Test
     public void onlyGeneratedUnstyledFramesCanUseDefaultBlockPlacement() {
         var publisher = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(false), 0, 0);
-        var nativeStyled = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(true), 0, 0, 0, true);
+        var nativeStyled = new StableCaptionBlocks.Frame(new StableCaptionBlocks.State(true), null, 0, 0, 0, true);
         assertFalse(publisher.usesDefaultBlockPlacement());
         assertFalse(nativeStyled.usesDefaultBlockPlacement());
     }
@@ -39,6 +39,7 @@ public class NativeCaptionPlacementTest {
         }
         assertEquals(0, NativeCaptionPlacement.reserveBelow(0, 95, 39, 62));
         assertEquals(-4, NativeCaptionPlacement.reserveBelow(-4, 95, 39, 62));
+        assertEquals(-62, NativeCaptionPlacement.reserveBelow(0, 101, 39, 62));
     }
 
     @Test public void lateCompanionKeepsUpperRowStationaryWithinSafeBounds() {
@@ -70,6 +71,9 @@ public class NativeCaptionPlacementTest {
     @Test public void transitiveEffectLayersStayTogether() {
         var p=fit(List.of(b(0,80,20,20)),List.of(b(0,80,20,20),b(0,70,20,20),b(0,60,20,20)),0,120,2);
         assertEquals(-22,p.primaryOffsets()[0]);assertArrayEquals(new int[]{20,20,20},p.offsets());
+        // Only the first effect touches the primary. The third is connected through the second.
+        var chain = List.of(b(0, 1, 2, 1), b(1, 1, 2, 1), b(2, 1, 2, 1));
+        assertArrayEquals(new int[]{2, 2, 2}, fit(List.of(b(0, 1, 1, 1)), chain, 0, 8, 1).offsets());
     }
     @Test public void alreadyOrderedWindowsKeepTheirAuthoredPositions() {
         var p=fit(List.of(b(0,10,40,20)),List.of(b(0,70,40,20)),0,100,2);
@@ -80,6 +84,11 @@ public class NativeCaptionPlacementTest {
         for (boolean below : new boolean[]{true, false})
             assertNull(NativeCaptionPlacement.fitLanguages(each, each, 0, 32, 3, below, false, false));
         assertNotNull(fit(each, each, 0, 63, 3));
+        // This pair only fits with the primary below. Never change the viewer's order to make it fit.
+        var dialogue = List.of(b(0, 3, 1, 3));
+        var effects = List.of(b(0, 0, 2, 2), b(1, 1, 2, 4));
+        assertNull(fit(dialogue, effects, 0, 6, 1));
+        assertNotNull(NativeCaptionPlacement.fitLanguages(dialogue, effects, 0, 6, 1, true, false, false));
     }
 
     @Test public void primaryStaysAboveSecondaryAtBottomOfViewport() {

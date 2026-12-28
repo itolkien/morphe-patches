@@ -10,6 +10,7 @@ package app.morphe.extension.youtube.patches.captions;
 import java.io.IOException;
 import java.util.List;
 import java.util.concurrent.Executor;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
@@ -25,7 +26,7 @@ interface FakeTranslator extends CaptionSession.Translator {
 
     @Override
     default CaptionSession.TranslationBatch translateBatch(String from, String to, List<String> texts,
-            BooleanSupplier active, BooleanSupplier wanted, Consumer<String> ready) throws IOException {
+            BooleanSupplier active, BooleanSupplier wanted, BiConsumer<String, String> ready) throws IOException {
         return new CaptionSession.TranslationBatch(translate(from, to, texts), null);
     }
 
@@ -38,13 +39,21 @@ interface FakeTranslator extends CaptionSession.Translator {
     static CaptionSession session(List<? extends CaptionInterval> cues, String source, String primary,
             String secondary, FakeTranslator reply, Executor worker,
             Consumer<CaptionSession> changed, Consumer<CaptionSession> failed, LongSupplier clock) {
-        return new CaptionSession(cues, source, primary, secondary, reply, worker, changed, failed, clock, true, true);
+        return new CaptionSession(cues, source, primary, secondary, reply, worker, updates(changed, failed), clock, true, true);
     }
 
     static CaptionSession session(List<? extends CaptionInterval> cues, String source, String primary,
             String secondary, FakeTranslator reply, Executor worker, Consumer<CaptionSession> changed,
             Consumer<CaptionSession> failed, boolean translatePrimary, boolean translateSecondary) {
-        return new CaptionSession(cues, source, primary, secondary, reply, worker, changed, failed,
+        return new CaptionSession(cues, source, primary, secondary, reply, worker, updates(changed, failed),
                 translatePrimary, translateSecondary);
+    }
+
+    private static BiConsumer<CaptionSession, CaptionSession.Publication> updates(
+            Consumer<CaptionSession> changed, Consumer<CaptionSession> failed) {
+        return (session, change) -> {
+            changed.accept(session);
+            if (change == CaptionSession.Publication.FIRST_FAILURE) failed.accept(session);
+        };
     }
 }

@@ -247,6 +247,7 @@ public final class CaptionViewportPatch {
     }
 
     static void onViewportLayout(ViewGroup viewport) {
+        AutoCaptionsPatch.onCaptionLayout(viewport);
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !CaptionVideoGeometry.isRegularCaptionViewport()) return;
         if (CaptionVideoGeometry.bindViewport(viewport)) {
             visibleVideo = null;

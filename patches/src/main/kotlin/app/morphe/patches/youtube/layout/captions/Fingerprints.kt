@@ -1135,6 +1135,14 @@ internal object CaptionDefaultSettingsFingerprint : Fingerprint(
     )
 )
 
+/** Some versions create the default window through an overload without a style. */
+internal object CaptionSettingsConstructorFingerprint : Fingerprint(
+    classFingerprint = CaptionDefaultSettingsFingerprint,
+    name = "<init>",
+    returnType = "V",
+    parameters = listOf("I", "I", "I", "Z", "Z", "L")
+)
+
 /** The fields the native row uses before falling back to Android's background. */
 internal object CaptionAuthoredBackgroundFingerprint : Fingerprint(
     classFingerprint = CaptionWindowBackgroundColorFingerprint,

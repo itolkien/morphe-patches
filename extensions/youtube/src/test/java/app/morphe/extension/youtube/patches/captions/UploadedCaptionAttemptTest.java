@@ -32,6 +32,12 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     private final UploadedCaptionTracksTest.Track english = track("en", "one");
     private final UploadedCaptionTracksTest.Track german = track("de", "two");
     private final UploadedCaptionTracksTest.Track japanese = track("ja", "three");
+    private final PreferredCaptionLanguagePatch.CaptionTrackInterface forcedTrack =
+            new PreferredCaptionLanguagePatch.CaptionTrackInterface() {
+                public String patch_getVssId() { return ".fr"; }
+                public String patch_getLanguageCode() { return "fr"; }
+                public boolean patch_isForcedCaption() { return true; }
+            };
 
     private static UploadedCaptionTracksTest.Track track(String tag, String name) {
         return new UploadedCaptionTracksTest.Track(tag, "." + tag + ".dialogue",
@@ -114,10 +120,15 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
                 content, player, epoch, account, nonce);
         var identity = new WeakReference<>(catalog);
         assertTrue(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, epoch, account, nonce)));
-        assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, new Object(), account, nonce)));
+        // A Short can finish player registration after it selects a track. A new volume
+        // event can use that catalog but an old request must not publish into the new epoch.
+        var registered = new CaptionTracks.PlaybackCatalog(owner, identity, content, player, new Object(), account, nonce);
+        assertTrue(original.sameCatalog(registered));
+        assertFalse(original.sameInstallation(registered));
         assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, content, player, epoch, new Object(), nonce)));
         assertFalse(original.sameInstallation(new CaptionTracks.PlaybackCatalog(owner, identity, null, player, epoch, account, nonce)));
         var next = new WeakReference<>(new Object());
+        assertFalse(original.sameCatalog(new CaptionTracks.PlaybackCatalog(owner, next, content, player, epoch, account, nonce)));
         assertFalse(new CaptionTracks.PlaybackCatalog(owner, next, content, player, epoch, account, nonce).resumes(original));
         Object resumed = new Object();
         assertTrue(new CaptionTracks.PlaybackCatalog(owner, next, content, player, resumed, account, nonce).resumes(original));
@@ -131,6 +142,50 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         content.clear();
         assertFalse(new CaptionTracks.PlaybackCatalog(owner, next, content, player, resumed, account, nonce).resumes(original));
         java.lang.ref.Reference.reachabilityFence(controller);
+    }
+
+    private PreferredCaptionLanguagePatch.SubtitleManagerInterface automaticManager(
+            PreferredCaptionLanguagePatch.CaptionTrackInterface selected, List<Object> events) {
+        var type = PreferredCaptionLanguagePatch.SubtitleManagerInterface.class;
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[]{type},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "patch_getCaptionNativeSession" -> catalog;
+                    case "patch_getCaptionCatalogIdentity" -> liveCatalog;
+                    case "patch_getSelectedCaptionTrack" -> selected;
+                    case "patch_dispatchAutomatic" -> {
+                        assertEquals(CaptionVisibility.SELECTION_REASON_TRACKS_LOADED, args[1]);
+                        events.add(args[0]);
+                        yield null;
+                    }
+                    default -> throw new AssertionError(method.getName());
+                }));
+    }
+
+    @Test public void refreshSkipsForcedCaptionsAndReplacedCatalogs() throws Exception {
+        var events = new java.util.ArrayList<>();
+        manager = automaticManager(forcedTrack, events);
+        installOwner();
+        var owner = CaptionTracks.selectionForVideo(VIDEO);
+        assertTrue(CaptionTracks.ownsSelection(owner));
+        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, forcedTrack);
+        liveCatalog = new Object();
+        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, english);
+        assertTrue(events.isEmpty());
+    }
+
+    @Test public void volumeOnlyReloadsWhenOrdinaryCaptionsNeedToChange() {
+        var events = new java.util.ArrayList<>();
+        var ordinary = automaticManager(english, events);
+        var forced = automaticManager(forcedTrack, events);
+        var empty = automaticManager(null, events);
+        AutoCaptionsPatch.selectForVolume(empty, false);
+        AutoCaptionsPatch.selectForVolume(ordinary, true);
+        AutoCaptionsPatch.selectForVolume(forced, false);
+        assertTrue(events.isEmpty());
+        AutoCaptionsPatch.selectForVolume(ordinary, false);
+        AutoCaptionsPatch.selectForVolume(forced, true);
+        AutoCaptionsPatch.selectForVolume(empty, true);
+        assertEquals(java.util.Arrays.asList(null, null, null), events);
     }
 
     @Test public void manualCcFollowsOnlyTheCurrentPlaybackWhenTheManagerIsReused() {
@@ -174,6 +229,13 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
 
     private static TranslatedCaptionPensPatch.CaptionRequestInterface request(UploadedCaptionTracksTest.Track track) {
         return () -> track;
+    }
+
+    private TranslatedCaptionPensPatch.CaptionRequestInterface bindEnglishWithGermanTranslation() {
+        var input = request(english);
+        CaptionTracks.bindNativeRequest(handler, input);
+        CaptionTracks.installDelivery("en", "de", true, null, null);
+        return input;
     }
 
     private static StableCaptionBlocks.Timeline timeline(AtomicInteger reads) {
@@ -356,6 +418,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
 
     @Test public void disabledCaptureLeavesNativeRequestsAndResultsUntouched() throws Exception {
         // With the patch absent, even a previously installed owner must not cause a native read.
+        CaptionsActive.overrideForTest(false, false);
         TranslatedCaptionPensPatch.CaptionRequestInterface input = () -> {
             throw new AssertionError("disabled capture read a native track");
         };
@@ -367,9 +430,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void lossDuringReselectionDoesNotWaitForAnotherFrameToRetireTranslation() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -429,6 +490,48 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         }
     }
 
+    private static void finishCapture(Object job, List<CaptionInterval.Text> result) throws Exception {
+        var finish = CaptionTracks.class.getDeclaredMethod("finishCapture", job.getClass(), List.class);
+        finish.setAccessible(true);
+        finish.invoke(null, job, result);
+    }
+
+    @Test public void lateCaptureCannotReplaceANewerDocumentForTheSameRequest() throws Exception {
+        var input = bindEnglishWithGermanTranslation();
+        field("captureRunning").set(null, true);
+        var older = new Source(List.of(0L, 2000L));
+        CaptionTracks.bindNativeResult(handler, input, older);
+        Object job = field("latestCapture").get(null);
+        assertNotNull(job);
+
+        var ready = accept(input, english);
+        var session = CaptionTracks.currentTranslation(ready, ready.nativeRequest);
+        assertNotNull(session);
+        finishCapture(job, List.of(new CaptionInterval.Text(0, 2000, "earlier")));
+        assertSame(session, CaptionTracks.currentTranslation(ready, ready.nativeRequest));
+        assertNull(older.patch_getBlockState());
+    }
+
+    @Test public void publishingAResultCannotRedrawADocumentInstalledDuringValidation() throws Exception {
+        var input = bindEnglishWithGermanTranslation();
+        var previous = accept(input, english);
+        var source = CaptionTracks.currentTranslation(previous, previous.nativeRequest);
+        assertNotNull(source);
+        var updates = new AtomicInteger();
+        Runnable listener = updates::incrementAndGet;
+        try {
+            onCatalogRead = () -> {
+                accept(input, english);
+                CaptionTracks.observeControls(listener, true);
+            };
+            CaptionTracks.publishTranslation(source, CaptionSession.Publication.UPDATE);
+            assertFalse(source.isActive());
+            assertEquals(0, updates.get());
+        } finally {
+            CaptionTracks.observeControls(listener, false);
+        }
+    }
+
     @Test public void styledCompanionWaitsForUsablePrimaryThroughCaptureAndReload() throws Exception {
         var input = request(english);
         CaptionTracks.bindNativeRequest(handler, input);
@@ -450,9 +553,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
             var result = NativeCaptionSource.read(primary, () -> true);
             assertEquals(oversized, result == null);
             int before = reloads;
-            var finish = CaptionTracks.class.getDeclaredMethod("finishCapture", job.getClass(), List.class);
-            finish.setAccessible(true);
-            finish.invoke(null, job, result);
+            finishCapture(job, result);
             assertNull(field("latestCapture").get(null));
             assertEquals(primary.patch_getOriginalCaptions(1100), StableCaptionBlocks.present(pending, 1100));
             assertEquals(before + (oversized ? 0 : 1), reloads);
@@ -493,6 +594,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         var active = CaptionTracks.currentTranslation(state, request);
         assertNotNull(active);
         assertTrue(active.translatesPrimary());
+        assertFalse(CaptionTracks.hasBilingualAppearance(request));
         assertFalse(CaptionTracks.hasBilingualAppearance());
         assertSame(active, CaptionTracks.actionSession(request));
 
@@ -515,6 +617,9 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         assertNotNull(active);
         assertEquals("en", active.primaryLanguage);
         assertEquals("en-gb", active.secondaryLanguage);
+        assertTrue(CaptionTracks.hasBilingualAppearance(state.nativeRequest));
+        CaptionTracks.bindNativeRequest(handler, request(english));
+        assertFalse(CaptionTracks.hasBilingualAppearance(state.nativeRequest));
     }
 
     @Test public void changingTargetDoesNotAuthorizeThePendingReplacement() {
@@ -537,9 +642,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void observingCatalogReplacementRevokesQueuedProviderWorkBeforeNextRequest() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var origin = state.nativeRequest;
         assertNotNull(CaptionTracks.currentTranslation(state, origin));
@@ -569,9 +672,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void aRejectedNativeResultMustRevokeItsOwnLiveWork() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -581,9 +682,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void losingTheSessionBetweenCuesAlsoStopsItsProvider() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -593,9 +692,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void priorRequestCannotSurviveFailureToBindItsReplacement() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -634,9 +731,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void missingExportHintDoesNotKeepAReplacedCatalogSending() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -654,9 +749,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void releasedManagerCannotKeepProviderAuthorizationOrEscapeIntoDispatch() throws Exception {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var state = accept(input, english);
         var session = CaptionTracks.currentTranslation(state, state.nativeRequest);
         assertNotNull(session);
@@ -670,6 +763,20 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
         assertFalse(session.isActive());
     }
 
+    @Test public void captionButtonRemembersTheTargetOnlyForTheSameSourceAndCatalog() {
+        var source = CaptionTracks.track(english);
+        CaptionTracks.installDelivery("de", "en", false, null, null);
+        CaptionTracks.onSelectionCleared(manager);
+        try {
+            assertEquals("de", CaptionTracks.requestedTarget(manager, source));
+            assertNull(CaptionTracks.requestedTarget(manager, CaptionTracks.track(track("en", "alternate"))));
+            liveCatalog = new Object();
+            assertNull(CaptionTracks.requestedTarget(manager, source));
+        } finally {
+            CaptionTracks.clearRequestedOutput(manager);
+        }
+    }
+
     @Test public void oldClearCannotRetireAnInlineSameRenditionReload() {
         var input = request(english);
         CaptionTracks.bindNativeRequest(handler, input);
@@ -681,9 +788,7 @@ public class UploadedCaptionAttemptTest extends CaptionsEnabledTest {
     }
 
     @Test public void anInlineReplacementCannotSupplyActionsToAnOldMenu() {
-        var input = request(english);
-        CaptionTracks.bindNativeRequest(handler, input);
-        CaptionTracks.installDelivery("en", "de", true, null, null);
+        var input = bindEnglishWithGermanTranslation();
         var old = accept(input, english).nativeRequest;
         var newer = request(english);
         onCatalogRead = () -> {

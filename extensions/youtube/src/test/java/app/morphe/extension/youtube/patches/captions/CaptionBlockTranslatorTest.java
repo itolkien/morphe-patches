@@ -55,7 +55,7 @@ public class CaptionBlockTranslatorTest {
 
     private static List<String> request(CaptionSession.Translator provider, String from, String to,
                                         List<String> texts, BooleanSupplier active) throws IOException {
-        var result = provider.translateBatch(from, to, texts, active, () -> true, ignored -> {});
+        var result = provider.translateBatch(from, to, texts, active, () -> true, (text, value) -> {});
         assertNull(result.failures());
         return result.values();
     }
@@ -106,7 +106,7 @@ public class CaptionBlockTranslatorTest {
         }
 
         CaptionSession.TranslationBatch batch(String... texts) throws IOException {
-            return translator.translateBatch("en", "de", Arrays.asList(texts), () -> true, () -> true, ignored -> {});
+            return translator.translateBatch("en", "de", Arrays.asList(texts), () -> true, () -> true, (text, value) -> {});
         }
 
         CaptionSession.Failure assertFailed(String... texts) throws IOException {
@@ -138,7 +138,8 @@ public class CaptionBlockTranslatorTest {
         }
         List<Long> visible = new ArrayList<>();
         var session = new CaptionSession(cues, "en", "de", "tr", f.transport.forDocument(() -> true),
-                Runnable::run, current -> {
+                Runnable::run, (current, change) -> {
+                    assertEquals(CaptionSession.Publication.UPDATE, change);
                     if (f.now >= 3000) return;
                     var sample = current.snapshot(f.now);
                     if (sample.complete) {
@@ -146,7 +147,7 @@ public class CaptionBlockTranslatorTest {
                         assertEquals("bir", sample.secondary);
                         visible.add(f.now);
                     }
-                }, ignored -> fail(), () -> f.now, true, true);
+                }, () -> f.now, true, true);
         session.snapshot(0);
         session.demand(0, 1);
         assertEquals(Long.valueOf(800), visible.get(0));
@@ -164,7 +165,7 @@ public class CaptionBlockTranslatorTest {
         f.add(200, ms("bir", "iki").replace("\"de\"", "\"tr\""));
         var cues = List.of(new CaptionInterval.Text(0, 3000, "one"), new CaptionInterval.Text(3000, 6000, "two"));
         var session = new CaptionSession(cues, "en", "de", "tr", f.transport.forDocument(() -> true),
-                Runnable::run, ignored -> {}, ignored -> fail(), true, true);
+                Runnable::run, (s, change) -> assertEquals(CaptionSession.Publication.UPDATE, change), true, true);
         session.demand(0, 1);
         assertEquals("eins", session.snapshot(100).primary);
         assertEquals("iki", session.snapshot(3500).secondary);
@@ -176,12 +177,12 @@ public class CaptionBlockTranslatorTest {
         f.add(403, "").retry = "60";
         f.add(403, "").retry = "60";
         var batch = f.translator.translateBatch("en", "de", List.of("a", "b", "a"), () -> true, () -> true,
-                ignored -> fail("No result"));
+                (text, value) -> fail("No result"));
         assertFalse(batch.failures()[0].retryable);
         assertTrue(batch.failures()[1].retryable);
         assertTrue(batch.failures()[0] == batch.failures()[2]);
         var deferred = f.translator.translateBatch("en", "de", List.of("c"), () -> true, () -> true,
-                ignored -> fail("No result"));
+                (text, value) -> fail("No result"));
         assertTrue(deferred.failures()[0].deferred);
         assertEquals(2, f.urls.size());
     }
@@ -190,9 +191,9 @@ public class CaptionBlockTranslatorTest {
         var f = new Fixture();
         f.add(429, "").retry = "60";
         f.add(429, "").retry = "60";
-        f.translator.translateBatch("en", "de", List.of("prior"), () -> true, () -> true, ignored -> fail());
+        f.translator.translateBatch("en", "de", List.of("prior"), () -> true, () -> true, (text, value) -> fail());
         var session = new CaptionSession(List.of(new CaptionInterval.Text(0, 3000, "one")),
-                "en", "de", "fr", f.translator, Runnable::run, ignored -> {}, ignored -> {}, () -> f.now, true, true);
+                "en", "de", "fr", f.translator, Runnable::run, (s, change) -> {}, () -> f.now, true, true);
         session.demand(0, 1);
         assertEquals("one", session.snapshot(0).primary);
         assertTrue(session.observe(-1).sample().sourceFallback);
@@ -217,7 +218,7 @@ public class CaptionBlockTranslatorTest {
                 new CaptionInterval.Text(6000, 9000, "three"),
                 new CaptionInterval.Text(90000, 93000, "landing"));
         var session = new CaptionSession(cues, "en", "en", "de", f.translator,
-                Runnable::run, ignored -> {}, ignored -> fail(), () -> f.now, true, true);
+                Runnable::run, (s, change) -> assertEquals(CaptionSession.Publication.UPDATE, change), () -> f.now, true, true);
         f.replies.add(new Reply(200, google("eins")) {
             @Override public int getResponseCode() {
                 session.demand(90000, 1);
@@ -246,7 +247,7 @@ public class CaptionBlockTranslatorTest {
                 new CaptionInterval.Text(3000, 6000, "two"),
                 new CaptionInterval.Text(90000, 93000, "landing"));
         var session = new CaptionSession(cues, "en", "de", null, f.translator,
-                Runnable::run, ignored -> {}, ignored -> fail(), () -> f.now, true, true);
+                Runnable::run, (s, change) -> assertEquals(CaptionSession.Publication.UPDATE, change), () -> f.now, true, true);
         Reply first = new Reply(429, "") {
             @Override public int getResponseCode() {
                 session.demand(90000, 1);
@@ -267,6 +268,48 @@ public class CaptionBlockTranslatorTest {
         assertEquals(3, f.urls.size());
     }
 
+    @Test public void seekIntoInFlightBatchShowsTheMatchingReplyBeforeTheReadingDeadline() throws Exception {
+        seekIntoBatch(false);
+        seekIntoBatch(true);
+    }
+
+    private static void seekIntoBatch(boolean alreadyTranslated) throws Exception {
+        var f = new Fixture();
+        var cues = List.of(new CaptionInterval.Text(0, 2400, "one"),
+                new CaptionInterval.Text(2400, 4800, "two"), new CaptionInterval.Text(4800, 7200, "three"),
+                new CaptionInterval.Text(7200, 9600, "four"));
+        long[] position = {0};
+        var shown = new ArrayList<String>();
+        var session = new CaptionSession(cues, "en", "en", "de", f.translator, Runnable::run,
+                (s, change) -> {
+                    assertEquals(CaptionSession.Publication.UPDATE, change);
+                    shown.add(s.snapshot(position[0]).secondary);
+                }, () -> f.now, true, true);
+        for (String text : List.of("eins", "zwei", "drei", "vier")) {
+            f.replies.add(new Reply(200, google(text)) {
+                @Override public void connect() {
+                    if (f.urls.size() != (alreadyTranslated ? 3 : 1)) return;
+                    position[0] = 2500;
+                    session.demand(position[0], 1);
+                    assertEquals(alreadyTranslated ? "zwei" : "", session.snapshot(position[0]).secondary);
+                }
+                @Override public int getResponseCode() {
+                    final int delay = f.urls.size() <= 2 ? 100 : 700;
+                    f.now += delay;
+                    position[0] += delay;
+                    session.demand(position[0], 1);
+                    session.snapshot(position[0]);
+                    return 200;
+                }
+            });
+        }
+        session.demand(0, 1);
+        assertEquals(4, f.urls.size());
+        assertEquals(alreadyTranslated ? "eins" : "zwei", shown.getFirst());
+        assertEquals("zwei", session.snapshot(position[0]).secondary);
+        assertEquals("vier", session.snapshot(7200).secondary);
+    }
+
     @Test public void activeCompanionIsPublishedWithoutSplittingFallback() throws Exception {
         var f = new Fixture();
         f.add(200, google("eins"));
@@ -277,10 +320,11 @@ public class CaptionBlockTranslatorTest {
         var session = new CaptionSession(List.of(new CaptionInterval.Text(0, 3000, "one"),
                 new CaptionInterval.Text(3000, 6000, "two"), new CaptionInterval.Text(6000, 9000, "three")),
                 "en", "en", "de", f.translator, Runnable::run,
-                s -> {
+                (s, change) -> {
+                    assertEquals(CaptionSession.Publication.UPDATE, change);
                     assertEquals("eins", s.snapshot(400).secondary);
                     published.add(f.urls.size());
-                }, ignored -> fail("Unexpected failure"), true, true);
+                }, true, true);
         session.snapshot(0);
         session.demand(0, 1);
         assertEquals(List.of(1, 4), published);
@@ -328,7 +372,7 @@ public class CaptionBlockTranslatorTest {
         var queue = new ArrayDeque<Runnable>();
         var session = new CaptionSession(List.of(new StableCaptionBlockPolicy.Block(0, 1000, "first", true)),
                 "en", "de", null, f.transport.forDocument(active::get), queue::add,
-                ignoredSession -> fail("Retired data was published"), ignoredSession -> fail("Retirement is not a provider failure"), true, true);
+                (s, change) -> fail("Retired data was published as " + change), true, true);
         session.demand(100, 1);
         assertEquals(1, queue.size());
         active.set(false);
@@ -714,7 +758,7 @@ public class CaptionBlockTranslatorTest {
         var source = List.of(new StableCaptionBlockPolicy.Block(0, 3000, "one", true),
                 new StableCaptionBlockPolicy.Block(3000, 6000, "two", true));
         var session = new CaptionSession(source, "en", "de", null, f.translator,
-                Runnable::run, ignoredSession -> {}, ignoredSession -> {}, () -> f.now, true, true);
+                Runnable::run, (s, change) -> {}, () -> f.now, true, true);
 
         session.demand(0, 1);
         assertEquals("eins", session.snapshot(0).primary);
@@ -915,7 +959,7 @@ public class CaptionBlockTranslatorTest {
         var policy=NativeCaptionSource.read(timeline,()->true);
         Fixture f=new Fixture();f.add(503,"unavailable");f.add(200,ms("ganzer Satz"));
         var session=new CaptionSession(Objects.requireNonNull(policy),"en","tr","de",f.translator,
-                Runnable::run,ignoredSession->{},ignoredSession->{},false,true);
+                Runnable::run, (s, change) -> {}, false, true);
         session.demand(100, 1);var frame=session.snapshot(100,true);
         assertEquals("", Objects.requireNonNull(frame).primary);assertEquals("ganzer Satz",frame.secondary);assertTrue(frame.complete);
         assertEquals(2,f.urls.size());assertTrue(f.urls.get(0).contains("googleapis.com"));

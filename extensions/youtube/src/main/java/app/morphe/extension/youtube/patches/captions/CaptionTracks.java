@@ -70,7 +70,7 @@ public final class CaptionTracks {
 
     // A pending replacement must not keep an evicted timeline's source alive.
     static final class AcceptedSource {
-        NativeRequest origin;
+        final NativeRequest origin;
         final WeakReference<Captured> source;
         @Nullable CaptionBlockTranslator.Source translation;
         final List<WeakReference<StableCaptionBlocks.State>> states = new ArrayList<>();
@@ -233,9 +233,16 @@ public final class CaptionTracks {
         // never a request. A later epoch always requires a new native selection.
         @Nullable PlaybackCatalog published(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface current) {
             if (!awaitingPlayer()) return matches(current) ? this : null;
-            if (current == null || current != manager.get() || !VideoInformation.isForegroundCaptionPlayer(player.get())) return null;
+            return foreground(current);
+        }
+
+        // A live Shorts catalog can acquire a new epoch without reloading tracks. Only a fresh
+        // selection may follow it. A pending request must still match its original installation.
+        @Nullable PlaybackCatalog foreground(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface current) {
+            if (current == null || current != manager.get() || player == null
+                    || !VideoInformation.isForegroundCaptionPlayer(player.get())) return null;
             var live = from(current);
-            return live != null && same(identity, live.identity) && sameBinding(live) && live.authorized() ? live : null;
+            return live != null && sameCatalog(live) && live.authorized() ? live : null;
         }
 
         // A missing player binding is supported by older hosts. Request retirement still revokes the source.
@@ -253,7 +260,11 @@ public final class CaptionTracks {
 
         // Both readers have validated their snapshots. Do not enter the native manager again.
         boolean sameInstallation(PlaybackCatalog other) {
-            return epoch == other.epoch && same(identity, other.identity) && sameBinding(other);
+            return epoch == other.epoch && sameCatalog(other);
+        }
+
+        boolean sameCatalog(PlaybackCatalog other) {
+            return same(identity, other.identity) && sameBinding(other);
         }
 
         private boolean sameBinding(PlaybackCatalog other) {
@@ -335,8 +346,7 @@ public final class CaptionTracks {
     }
 
     private static boolean ownsSource(StableCaptionBlocks.State state) {
-        return state.captured != null && acceptedSource != null
-                && acceptedSource.matches(state.nativeRequest, state.captured);
+        return acceptedSource != null && acceptedSource.matches(state.nativeRequest, state.captured);
     }
 
     @Nullable
@@ -414,7 +424,7 @@ public final class CaptionTracks {
                 && CaptionLanguage.hasSecondaryPreference(Settings.SECONDARY_CAPTION_LANGUAGE.get());
     }
 
-    private static boolean dualEnabled() {
+    static boolean dualEnabled() {
         return hasSecondaryLanguage() && Settings.DUAL_CAPTIONS_ENABLED.get();
     }
 
@@ -522,7 +532,12 @@ public final class CaptionTracks {
 
     /** Presentation follows the installed roles, including pending files and timed-out fallbacks. */
     static synchronized boolean hasBilingualAppearance() {
-        return delivery != null && delivery.bilingual() && nativeRequest != null && nativeRequest.confirmCurrent();
+        return nativeRequest != null && hasBilingualAppearance(nativeRequest) && nativeRequest.confirmCurrent();
+    }
+
+    /** The frame already identifies its request. Layout must not retire a different player. */
+    static synchronized boolean hasBilingualAppearance(NativeRequest origin) {
+        return origin == nativeRequest && delivery != null && delivery.bilingual();
     }
 
     static void refreshAppearance() {
@@ -614,17 +629,22 @@ public final class CaptionTracks {
             target = requestedTarget(owner.catalog.manager.get(), selection.descriptor);
         }
         // The installer already validated this exact source. Only rebuild a requested
-        // native translation, outside the lock. The setter rechecks the owner on reentry.
+        // native translation, outside the lock. Recheck ownership before dispatch.
         var track = selection.nativeTrack;
+        if (track != null) PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, requestedTrack(track, target));
+    }
+
+    static PreferredCaptionLanguagePatch.CaptionTrackInterface requestedTrack(
+            PreferredCaptionLanguagePatch.CaptionTrackInterface track, @Nullable String target) {
         if (target != null && track instanceof AutoTranslateCaptionsPatch.CaptionTrackInterface original) {
             try {
                 var translated = AutoTranslateCaptionsPatch.createTranslation(original, target, Requester.getAppLocale());
-                if (translated != null) track = translated;
+                if (translated != null) return translated;
             } catch (RuntimeException ex) {
                 Logger.printException(() -> "Could not restore primary translation", ex);
             }
         }
-        PreferredCaptionLanguagePatch.refreshCaptionSelection(owner, track);
+        return track;
     }
 
     static synchronized boolean ownsSelection(SelectionOwner owner) {
@@ -665,8 +685,9 @@ public final class CaptionTracks {
      * Injection point.
      */
     public static void onVideoId(@Nullable String id) {
-        if (!StableCaptionBlocks.isEnabled()) return;
         try {
+            if (id != null) AutoCaptionsPatch.onCaptionVideoId();
+            if (!StableCaptionBlocks.isEnabled()) return;
             synchronized (CaptionTracks.class) {
                 var waiting = waitingForForeground;
                 if (waiting != null && id != null) UploadQueue.main.post(() -> resumeForeground(waiting, id));
@@ -890,7 +911,7 @@ public final class CaptionTracks {
             if (installedSelection == null || !installedSelection.owner.catalog.matches(manager) || !isCurrent(selected)) return true;
             handler = selectedHandler();
             next = resolveDelivery(installedSelection);
-            translationChanged(activeTranslation());
+            translationChanged(activeTranslation(), CaptionSession.Publication.UPDATE);
         }
         // A cached source may not generate another selection callback.
         startUploads(handler, next);
@@ -907,8 +928,8 @@ public final class CaptionTracks {
     }
 
     @Nullable
-    private static String requestedTarget(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface manager,
-                                          @Nullable Track source) {
+    static synchronized String requestedTarget(@Nullable PreferredCaptionLanguagePatch.SubtitleManagerInterface manager,
+                                               @Nullable Track source) {
         for (int i = 0; i < requestedOutputs.size(); i++) {
             var choice = requestedOutputs.get(i);
             if (!choice.source.sameRendition(source) || manager != choice.catalog.manager.get()) continue;
@@ -1187,7 +1208,7 @@ public final class CaptionTracks {
                 document.translation = CaptionBlockTranslator.DEFAULT.forDocument(document.origin.owner.catalog::authorized);
             document.session = new CaptionSession(source.intervals(secondary != null), track.language, primary, secondary,
                     document.translation, Utils::runOnBackgroundThread, CaptionTracks::translationChanged,
-                    CaptionTracks::translationFailed, !firstUploaded, !secondUploaded);
+                    !firstUploaded, !secondUploaded);
         }
         if (CaptionWidthTrace.enabled()) CaptionWidthTrace.log("diag-session",
                 "session=" + CaptionWidthTrace.id(document.session)
@@ -1210,29 +1231,21 @@ public final class CaptionTracks {
         return verifiedLanguage ? CaptionLanguage.secondaryTranslationTarget(original, Locale.ROOT) : null;
     }
 
-    private static void translationChanged(@Nullable CaptionSession source) {
+    private static void translationChanged(@Nullable CaptionSession source, CaptionSession.Publication change) {
         if (source == null) return;
         var origin = source.weakSelf;
-        Utils.runOnMainThread(() -> {
-            synchronized (CaptionTracks.class) {
-                CaptionSession current = activeTranslation();
-                if (current == null || origin.get() != current || !acceptedSource.origin.confirmCurrent()) return;
-                acceptedSource.redraw();
-                controlsChanged();
-            }
-        });
+        Utils.runOnMainThread(() -> publishTranslation(origin.get(), change));
     }
 
-    private static void translationFailed(CaptionSession source) {
-        var origin = source.weakSelf;
-        Utils.runOnMainThread(() -> {
-            synchronized (CaptionTracks.class) {
-                CaptionSession current = activeTranslation();
-                if (current == null || origin.get() != current || nativeRequest == null || !nativeRequest.confirmCurrent()) return;
-                controlsChanged();
-                if (current.translatesPrimary()) Utils.showToastShort(StringRef.str("morphe_caption_block_translation_failed"));
-            }
-        });
+    static synchronized void publishTranslation(@Nullable CaptionSession source, CaptionSession.Publication change) {
+        if (source == null || source != activeTranslation()) return;
+        // A native getter can replace the document or its outputs without replacing the request.
+        if (!acceptedSource.origin.confirmCurrent() || source != activeTranslation()) return;
+        acceptedSource.redraw();
+        controlsChanged();
+        if (change == CaptionSession.Publication.FIRST_FAILURE && source.translatesPrimary() && source.isActive()) {
+            Utils.showToastShort(StringRef.str("morphe_caption_block_translation_failed"));
+        }
     }
 
     /** Resolve at the native selection boundary. Provider keys never identify a native edition. */

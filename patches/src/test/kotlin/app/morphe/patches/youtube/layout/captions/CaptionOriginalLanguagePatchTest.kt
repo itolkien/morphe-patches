@@ -14,6 +14,7 @@ import app.morphe.patcher.patch.mutableClassDefBy
 import app.morphe.patcher.patch.patch
 import app.morphe.patches.shared.FormatStreamModelToStringFingerprint
 import app.morphe.patches.shared.misc.videoformat.HookAdaptiveFormatsFingerprint
+import app.morphe.patches.youtube.misc.playservice.is_21_23_or_greater
 import app.morphe.patches.youtube.misc.playservice.is_21_30_or_greater
 import com.android.tools.smali.dexlib2.Opcode
 import com.android.tools.smali.dexlib2.iface.instruction.FiveRegisterInstruction
@@ -39,16 +40,23 @@ class CaptionOriginalLanguagePatchTest {
     fun `original language and audio observation handle missing native formats`(@TempDir workspace: File) {
         val apkPath = System.getProperty("captionsApk")
         assumeTrue(!apkPath.isNullOrBlank()) {
-            "Pass -PcaptionsApk=/absolute/path/to/stock-youtube.apk (YouTube 21.23.492 or newer)"
+            "Pass -PcaptionsApk=/absolute/path/to/stock-youtube.apk"
         }
         val extensionClass = "Lapp/morphe/extension/youtube/patches/captions/CaptionOriginalLanguage;"
         val fixture = patch {
             dependsOn(captionsPatch)
             execute {
-                val call = HookAdaptiveFormatsFingerprint.method.implementation!!.instructions
-                    .filter { it.opcode == Opcode.INVOKE_STATIC }
-                    .mapNotNull { (it as ReferenceInstruction).reference as? MethodReference }
-                    .single { it.definingClass == extensionClass && it.name == "onFormats" }
+                val hooks = HookAdaptiveFormatsFingerprint.method.implementation!!.instructions.filter {
+                    val target = (it as? ReferenceInstruction)?.reference as? MethodReference
+                    target?.definingClass == extensionClass && target.name == "onFormats"
+                }
+                if (!is_21_23_or_greater) {
+                    assertTrue(hooks.isEmpty(), "Unexpected original language hook before 21.23")
+                    return@execute
+                }
+                val hook = hooks.single()
+                assertEquals(Opcode.INVOKE_STATIC, hook.opcode)
+                val call = (hook as ReferenceInstruction).reference as MethodReference
                 assertEquals(listOf("Ljava/lang/String;", "Ljava/util/List;"), call.parameterTypes.map(CharSequence::toString))
                 assertEquals("Ljava/util/List;", call.returnType)
 

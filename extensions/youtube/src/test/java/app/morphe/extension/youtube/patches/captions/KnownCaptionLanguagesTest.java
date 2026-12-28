@@ -175,6 +175,7 @@ public class KnownCaptionLanguagesTest {
         assertTrue(KnownCaptionLanguages.eligible(false, false, 2, UNSET));
         assertTrue(KnownCaptionLanguages.eligible(false, false, 0, UNSET));
         assertFalse(KnownCaptionLanguages.eligible(false, false, 1, UNSET));
+        assertFalse(KnownCaptionLanguages.eligible(false, false, 4, UNSET));
         assertFalse(KnownCaptionLanguages.eligible(false, false, 5, UNSET));
         assertFalse(KnownCaptionLanguages.eligible(false, false, 2, ON));
         assertFalse(KnownCaptionLanguages.eligible(false, false, 2, OFF));
